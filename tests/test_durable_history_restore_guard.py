@@ -214,15 +214,22 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
     def test_batch_finalization_status_cannot_regress_behind_queue_journal(
         self, read_events, verify_chain, verify_anchor, read_ledger
     ):
-        read_events.return_value = [{
-            "sequence": 1, "event_hash": "a" * 64,
-            "event_type": "batch_finalized",
-            "payload": {"batch_run_id": "batch-a", "status": "succeeded",
-                        "counts": {}, "total": 0, "outcome_fingerprint": "0" * 64},
-        }]
+        read_events.return_value = [
+            {
+                "sequence": 1, "event_hash": "a" * 64,
+                "event_type": "batch_created",
+                "payload": {"batch_run_id": "batch-a", "task_ids": ["task-a", "task-b"]},
+            },
+            {
+                "sequence": 2, "event_hash": "b" * 64,
+                "event_type": "batch_finalized",
+                "payload": {"batch_run_id": "batch-a", "status": "succeeded",
+                            "counts": {}, "total": 2, "outcome_fingerprint": "0" * 64},
+            },
+        ]
         with tempfile.TemporaryDirectory() as directory:
             database = self.make_db(
-                Path(directory) / "registry.sqlite", cursor=(1, "a" * 64)
+                Path(directory) / "registry.sqlite", cursor=(2, "b" * 64)
             )
             with sqlite3.connect(database) as connection:
                 connection.execute(
@@ -231,6 +238,16 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
                 connection.execute(
                     "INSERT INTO pipeline_runs VALUES "
                     "('batch-a', 'semantic_expansion_batch', 'running')"
+                )
+                connection.execute(
+                    "CREATE TABLE semantic_expansion_batch_tasks("
+                    "batch_run_id TEXT, task_id TEXT, task_run_id TEXT, "
+                    "outcome TEXT, recorded_at TEXT)"
+                )
+                connection.executemany(
+                    "INSERT INTO semantic_expansion_batch_tasks VALUES "
+                    "('batch-a', ?, NULL, 'pending', 't0')",
+                    [("task-a",), ("task-b",)],
                 )
             with self.assertRaisesRegex(RuntimeError, "batch status differs from durable finalization"):
                 verify_registry_durable_histories("owner/repo", database, runner=object())
