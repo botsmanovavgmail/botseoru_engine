@@ -11,7 +11,10 @@ from common.database import connect, initialize_database
 from scripts.collectors.semantic_expansion_durable_worker import process_pending_tasks_durable
 from scripts.storage.task_errors import TaskInfrastructureError
 from scripts.storage.task_recovery import task_collection_run_id
-from scripts.storage.task_result_store import mark_task_attempt_started, stage_task_result
+from scripts.storage.task_result_store import (
+    mark_v2_task_attempt_started, record_v2_task_request_event, stage_v2_task_result,
+)
+from scripts.storage.task_release_namespace import v2_intent_run_id, v2_result_run_id
 from scripts.storage.wordstat_task_adapters import build_wordstat_task_callbacks
 from tests.test_github_release_store import FakeGh
 
@@ -66,6 +69,16 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         self.events = []
         self.fail_restore = False
         self.gh = FakeGh()
+
+    def start_v2(self, task_id):
+        return mark_v2_task_attempt_started(
+            "owner/repo", task_id, self.gh,
+            provenance={
+                "region_id": "225",
+                "collected_at": "2026-12-30T12:00:00+00:00",
+                "source_file": f"wordstat-task-{task_id}.csv",
+            },
+        )
 
     def tearDown(self):
         self.queue_read_patch.stop()
@@ -249,8 +262,8 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             ).fetchone()["status"]
         self.assertEqual(status, "collected")
 
-    def test_failed_task_with_ambiguous_intent_never_recollects(self):
-        mark_task_attempt_started("owner/repo", "EXP-1", self.gh)
+    def test_failed_task_with_pending_v2_intent_never_recollects(self):
+        self.start_v2('EXP-1')
         with connect(self.db) as db:
             db.execute(
                 "UPDATE semantic_expansion_tasks SET status='failed' WHERE task_id='EXP-1'"
@@ -285,9 +298,9 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             self.events.append((
                 "import",
                 run_id,
-                "wordstat-TASK-INTENT-EXP-1" in self.gh.releases,
-                "wordstat-TASK-EXP-1" in self.gh.releases,
-                "request-req-EXP-1.json" in self.gh.releases["wordstat-TASK-INTENT-EXP-1"],
+                "wordstat-" + v2_intent_run_id("EXP-1") in self.gh.releases,
+                "wordstat-" + v2_result_run_id("EXP-1") in self.gh.releases,
+                "request-event-00000001.json" in self.gh.releases["wordstat-" + v2_intent_run_id("EXP-1")],
             ))
             with connect(self.db) as db:
                 db.execute(
@@ -358,9 +371,10 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         )
 
     def test_real_preflight_restores_unselected_task_events_before_paid_call(self):
-        mark_task_attempt_started("owner/repo", "EXP-3", self.gh)
-        from scripts.storage.task_result_store import record_task_request_event
-        record_task_request_event("owner/repo", "EXP-3", "req-EXP-3", 1700000000.0, runner=self.gh)
+        self.start_v2('EXP-3')
+        record_v2_task_request_event(
+            "owner/repo", "EXP-3", "req-EXP-3", 1700000000.0, runner=self.gh,
+        )
         result = self.run_real_worker(max_tasks=1, batch_id="BATCH-REAL-PREFLIGHT")
         self.assertEqual(result["status"], "succeeded")
         with connect(self.db) as db:
@@ -376,7 +390,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         source = self.root / "pre-staged.csv"
         source.write_text(CSV, encoding="utf-8")
         mark_task_attempt_started("owner/repo", "EXP-1", self.gh)
-        stage_task_result("owner/repo", "EXP-1", source, self.gh)
+        stage_v2_task_result('owner/repo', 'EXP-1', source, self.gh)
         result = self.run_real_worker()
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(result["restored"], 1)
