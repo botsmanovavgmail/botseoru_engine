@@ -921,7 +921,8 @@ def _restore_v2_task_result_with_status(
             raise RuntimeError("V2 task intent Release disappeared during restoration")
         inventory_after = fetch_task_release_inventory(repo, runner=command_runner)
         if inventory_after != inventory_before:
-            raise RuntimeError("Task Release inventory changed during V2 res        target = destination / csv_name
+            raise RuntimeError("Task Release inventory changed during V2 restoration")
+        target = destination / csv_name
         if target.is_symlink():
             raise RuntimeError("Refusing to overwrite symlinked V2 task result")
 
