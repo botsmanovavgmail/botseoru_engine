@@ -38,6 +38,8 @@ class RegistrySnapshotStoreTests(unittest.TestCase):
             "wordstat-REGISTRY-last-check": 204,
             "wordstat-REGISTRY-run-new": 2,
             "wordstat-REGISTRY-run-newest": 1001,
+            "wordstat-REGISTRY-independent-one": 1,
+            "wordstat-REGISTRY-independent-two": 2,
             "wordstat-REGISTRY-bad": 9,
             "wordstat-REGISTRY-new": 10,
             "wordstat-REGISTRY-committed": 5,
@@ -822,14 +824,20 @@ class RegistrySnapshotStoreTests(unittest.TestCase):
             source = self.make_db(root / "source.sqlite", "legacy-snapshot")
             destination = self.make_db(root / "destination.sqlite", "bootstrap")
             gh = FakeGh()
-            self._identity_patch.stop()
             store.upload_partition(
                 "owner/repo", "REGISTRY-legacy", source, runner=gh
             )
-
-            result = store.restore_latest_registry(
-                "owner/repo", destination, runner=gh
-            )
+            tag = "wordstat-REGISTRY-legacy"
+            identity = {
+                "release_id": gh.release_ids[tag],
+                "tag_name": tag,
+                "object_sha": gh.tag_objects[tag]["sha"],
+                "object_type": gh.tag_objects[tag]["type"],
+            }
+            with patch.object(store, "_snapshot_identity", return_value=identity):
+                result = store.restore_latest_registry(
+                    "owner/repo", destination, runner=gh
+                )
             self.assertEqual(result["snapshot_id"], "legacy")
             self.assertEqual(result["checkpoint_status"], "legacy_unbound")
             with sqlite3.connect(destination) as connection:
