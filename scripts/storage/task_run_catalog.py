@@ -660,7 +660,7 @@ def batch_task_rows(db_path: str | Path, batch_run_id: str) -> list[dict]:
             dict(row) for row in db.execute(
                 """
                 SELECT bt.batch_run_id, bt.task_id, bt.task_run_id, bt.outcome, bt.recorded_at,
-                       bt.error_summary, pr.status AS task_run_status
+                       pr.status AS task_run_status
                 FROM semantic_expansion_batch_tasks bt
                 LEFT JOIN pipeline_runs pr ON pr.run_id=bt.task_run_id
                 WHERE bt.batch_run_id=?
