@@ -389,7 +389,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             "owner/repo", "EXP-3", "req-EXP-3", 1700000000.0, runner=self.gh,
         )
         result = self.run_real_worker(max_tasks=1, batch_id="BATCH-REAL-PREFLIGHT")
-        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["status"], "succeeded", result)
         with connect(self.db) as db:
             rows = db.execute(
                 "SELECT request_id,requested_at FROM api_request_log ORDER BY requested_at"
