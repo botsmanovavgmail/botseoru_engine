@@ -179,11 +179,15 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
             {
                 "sequence": 1, "event_hash": "a" * 64,
                 "event_type": "batch_created", "recorded_at": "t0",
-                "payload": {"batch_run_id": "batch-a", "region_id": "225", "task_ids": ["TASK-A"]},
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"task_status_in": ["pending", "queued", "failed", "collected"], "batch_id_absent_or_same_task_set": True},
+                "payload": {"batch_run_id": "batch-a", "task_ids": ["TASK-A"]},
             },
             {
                 "sequence": 2, "event_hash": "b" * 64,
                 "event_type": "task_outcome_recorded", "recorded_at": "t1",
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"previous_outcome": "pending", "previous_recorded_at": "t0"},
                 "payload": {"batch_run_id": "batch-a", "task_id": "TASK-A",
                             "outcome": "failed", "task_run_id": None, "error": None,
                             "update_task_status": False},
@@ -218,11 +222,15 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
             {
                 "sequence": 1, "event_hash": "a" * 64,
                 "event_type": "batch_created", "recorded_at": "t0",
-                "payload": {"batch_run_id": "batch-a", "region_id": "225", "task_ids": ["TASK-A", "TASK-B"]},
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"task_status_in": ["pending", "queued", "failed", "collected"], "batch_id_absent_or_same_task_set": True},
+                "payload": {"batch_run_id": "batch-a", "task_ids": ["TASK-A", "TASK-B"]},
             },
             {
                 "sequence": 2, "event_hash": "b" * 64,
                 "event_type": "batch_finalized", "recorded_at": "t1",
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"outcome_fingerprint": "0" * 64},
                 "payload": {"batch_run_id": "batch-a", "status": "succeeded",
                             "counts": {}, "total": 2, "outcome_fingerprint": "0" * 64},
             },
