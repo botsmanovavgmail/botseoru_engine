@@ -397,7 +397,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         self.assertFalse(any(event[0] == "paid_call" for event in self.events))
 
     def test_real_adapters_pause_on_intent_marker_without_result(self):
-        mark_task_attempt_started("owner/repo", "EXP-1", self.gh)
+        self.start_v2('EXP-1')
         result = self.run_real_worker()
         self.assertEqual(result["status"], "partial")
         self.assertTrue(result["paused"])
