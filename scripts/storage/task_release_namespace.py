@@ -176,15 +176,25 @@ def resolve_task_namespace_from_inventory(task_id: str, report: dict) -> dict:
                 or item.get("status", "").endswith("no_result")
             )
         ]
+        blockers_are_pending_v2 = bool(blockers) and all(
+            item.get("namespace") == "v2"
+            and item.get("status") == "v2_ambiguous_paid_attempt_no_result"
+            and len(item.get("intent_tags", [])) == 1
+            and item.get("result_tags") == []
+            for item in blockers
+        )
+        current_task_is_unambiguous = (
+            (
+                len(matching_v2) == 1
+                and matching_v2[0].get("task_id_sha256") == digest
+                and matching_v2[0].get("status") == "v2_ambiguous_paid_attempt_no_result"
+            )
+            or (not matching_v2 and not matching_legacy)
+        )
         allowed_pending_v2 = (
-            not report.get("ambiguous_legacy_tags")
+            blockers_are_pending_v2
             and not report.get("invalid_task_tags")
-            and len(blockers) == 1
-            and blockers[0].get("namespace") == "v2"
-            and blockers[0].get("task_id_sha256") == digest
-            and blockers[0].get("status") == "v2_ambiguous_paid_attempt_no_result"
-            and len(blockers[0].get("intent_tags", [])) == 1
-            and blockers[0].get("result_tags") == []
+            and current_task_is_unambiguous
         )
         if not allowed_pending_v2:
             return {"status": "blocked_inventory", "task_id": task_id}
