@@ -413,6 +413,84 @@ def mark_task_attempt_started(
     return {"task_id": task_id, "state": payload["state"], "manifest": manifest, "owner_token": payload["owner_token"]}
 
 
+def mark_v2_task_attempt_started(
+    repo: str, task_id: str, runner=None, *, provenance: dict
+) -> dict:
+    """Publish and verify a collision-free V2 paid-attempt marker.
+
+    This is a marker-only primitive: callers must not issue HTTP until this
+    function returns successfully and a V2 request reservation is durably
+    appended and independently anchored.
+    """
+    _validate_task_id(task_id)
+    from scripts.storage.task_release_inventory import fetch_task_release_inventory
+    from scripts.storage.task_release_namespace import (
+        resolve_task_namespace_from_inventory, v2_intent_run_id,
+    )
+    from scripts.storage.task_release_schema_v4 import build_v2_intent_payload
+
+    command_runner = runner or subprocess.run
+    run_id = v2_intent_run_id(task_id)
+    tag = f"wordstat-{run_id}"
+    marker_name = f"wordstat-task-{task_id}.intent.json"
+
+    inventory_before = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution_before = resolve_task_namespace_from_inventory(task_id, inventory_before)
+    if resolution_before.get("status") != "absent_from_complete_inventory":
+        raise TaskAttemptInProgressError(
+            f"task {task_id} already has or may have a durable namespace; "
+            f"refusing a new V2 paid attempt: {resolution_before.get('status')}"
+        )
+    if _asset_names(repo, tag, command_runner) is not None:
+        raise TaskAttemptInProgressError(
+            f"V2 task intent appeared during namespace preflight for {task_id}"
+        )
+
+    owner_token = secrets.token_hex(16)
+    payload = build_v2_intent_payload(task_id, owner_token, provenance)
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-intent-") as directory:
+        marker = Path(directory) / marker_name
+        marker.write_text(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\\n",
+            encoding="utf-8",
+        )
+        manifest = upload_partition(repo, run_id, marker, runner=command_runner)
+
+    inventory_after = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution_after = resolve_task_namespace_from_inventory(task_id, inventory_after)
+    if (
+        resolution_after.get("status") != "v2_payload_validation_required"
+        or resolution_after.get("intent_tags") != [tag]
+        or resolution_after.get("result_tags") != []
+    ):
+        raise TaskAttemptInProgressError(
+            f"V2 task namespace changed while publishing intent for {task_id}; "
+            f"refusing collection: {resolution_after.get('status')}"
+        )
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-intent-readback-") as directory:
+        verified = _verify_intent_for_ledger_run_id(
+            repo, task_id, run_id, Path(directory) / "intent", command_runner,
+            expected_asset_identities=_inventory_asset_identities(
+                inventory_after, tag,
+                {marker_name, f"{marker_name}.manifest.json"},
+            ),
+        )
+        readback = json.loads(verified.read_text(encoding="utf-8"))
+    if readback != payload:
+        raise TaskAttemptInProgressError(
+            f"V2 task intent is owned by a different publisher for {task_id}"
+        )
+    _LOCAL_TASK_OWNER_TOKENS[(repo, task_id)] = (os.getpid(), owner_token)
+    return {
+        "task_id": task_id,
+        "state": payload["state"],
+        "namespace": "v2",
+        "intent_run_id": run_id,
+        "manifest": manifest,
+        "owner_token": owner_token,
+    }
+
+
 def stage_task_result(
     repo: str, task_id: str, result_file: str | Path, runner=None, *, owner_token: str | None = None
 ) -> dict:
