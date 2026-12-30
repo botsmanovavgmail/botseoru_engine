@@ -22,6 +22,30 @@ class LineageForeignKeyMigrationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def _rebuild_legacy_lineage_fk(self, db):
+        db.execute("PRAGMA foreign_keys=OFF")
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DROP TABLE semantic_expansion_lineage")
+        db.execute("""
+            CREATE TABLE semantic_expansion_lineage (
+                task_id TEXT NOT NULL REFERENCES semantic_expansion_tasks(task_id),
+                parent_keyword_id TEXT NOT NULL REFERENCES keywords(keyword_id),
+                source_observation_id TEXT REFERENCES keyword_observations(observation_id),
+                root_keyword_id TEXT NOT NULL REFERENCES keywords(keyword_id),
+                depth INTEGER NOT NULL CHECK(depth >= 1),
+                source_run_id TEXT REFERENCES pipeline_runs(run_id),
+                created_at TEXT NOT NULL,
+                PRIMARY KEY(task_id,parent_keyword_id,source_observation_id,root_keyword_id)
+            )
+        """)
+        db.execute(
+            "CREATE INDEX idx_expansion_lineage_parent "
+            "ON semantic_expansion_lineage(parent_keyword_id)"
+        )
+        db.execute("DELETE FROM schema_migrations WHERE version=3")
+        db.commit()
+        db.execute("PRAGMA foreign_keys=ON")
+
     def _seed_domain(self, db):
         db.execute(
             "INSERT INTO pipeline_runs(run_id,stage,status,config_json) "
@@ -109,7 +133,7 @@ class LineageForeignKeyMigrationTests(unittest.TestCase):
 
     def test_missing_compact_observation_fails_without_schema_version_or_data_loss(self):
         with connect(self.path) as db:
-            db.execute("DELETE FROM schema_migrations WHERE version=3")
+            self._rebuild_legacy_lineage_fk(db)
             self._seed_domain(db)
             db.commit()
             with self.assertRaisesRegex(RuntimeError, "absent from compact index"):
@@ -127,7 +151,7 @@ class LineageForeignKeyMigrationTests(unittest.TestCase):
 
     def test_incomplete_provenance_fails_closed(self):
         with connect(self.path) as db:
-            db.execute("DELETE FROM schema_migrations WHERE version=3")
+            self._rebuild_legacy_lineage_fk(db)
             self._seed_domain(db)
             register_partition(
                 db, partition_id="PART-1", run_id="RUN-1",
@@ -145,7 +169,7 @@ class LineageForeignKeyMigrationTests(unittest.TestCase):
 
     def test_null_lineage_source_is_preserved(self):
         with connect(self.path) as db:
-            db.execute("DELETE FROM schema_migrations WHERE version=3")
+            self._rebuild_legacy_lineage_fk(db)
             self._seed_domain(db)
             self._register_compact(db)
             db.commit()
@@ -187,7 +211,7 @@ class LineageForeignKeyMigrationTests(unittest.TestCase):
             db.execute(
                 "INSERT INTO semantic_expansion_lineage("
                 "task_id,parent_keyword_id,source_observation_id,root_keyword_id,depth,source_run_id,created_at) "
-                "VALUES ('TASK-1','KW-1','OBS-1','KW-1',0,'RUN-1','2026-01-03')"
+                "VALUES ('TASK-1','KW-1',NULL,'KW-1',0,'RUN-1','2026-01-03')"
             )
             db.commit()
             with self.assertRaises(sqlite3.IntegrityError):
