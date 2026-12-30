@@ -647,7 +647,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             batch_run_id="BATCH-TEST-SECOND",
             callbacks_factory=self.callbacks_factory,
         )
-        self.assertEqual(second["status"], "empty")
+        self.assertEqual(second["status"], "succeeded")
         self.assertEqual(
             [event[1] for event in self.events if event[0] == "collect"],
             ["EXP-1"],
