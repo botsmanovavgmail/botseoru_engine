@@ -12,7 +12,7 @@ import re
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _LEGACY_PREFIX = "wordstat-TASK-"
-_V2_PREFIX = "wordstat-TASK-V2-"
+_V2_PREFIX = "wordstat-TASKV2-"
 
 
 def validate_task_id(task_id: str) -> None:
