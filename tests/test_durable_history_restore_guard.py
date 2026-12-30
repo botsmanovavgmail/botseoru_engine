@@ -205,7 +205,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
                 )
                 connection.execute(
                     "INSERT INTO semantic_expansion_batch_tasks VALUES "
-                    "('batch-a', 'task-a', NULL, 'pending', 't0')"
+                    "('batch-a', 'TASK-A', NULL, 'pending', 't0')"
                 )
             with self.assertRaisesRegex(RuntimeError, "batch-task association differs"):
                 verify_registry_durable_histories("owner/repo", database, runner=object())
