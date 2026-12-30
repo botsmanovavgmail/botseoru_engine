@@ -582,12 +582,10 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         # before applying the domain mutation or advancing the local cursor.
         from scripts.storage.queue_journal_schema import build_queue_event
 
-        from scripts.storage import queue_journal_service
-        original_append = queue_journal_service.append_and_replay_queue_event
-
+        
         def publish_then_crash(**kwargs):
             if kwargs["event_type"] != "task_outcome_recorded":
-                return original_append(**kwargs)
+                return self.queue_journal.append(**kwargs)
             stream = self.queue_journal.events.setdefault(kwargs["stream_id"], [])
             event = build_queue_event(
                 stream_id=kwargs["stream_id"],
@@ -624,7 +622,8 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 "SELECT status FROM pipeline_runs WHERE run_id=?",
                 (task_collection_run_id("EXP-1"),),
             ).fetchone()
-        self.assertIsNone(association)
+        self.assertEqual(association["outcome"], "pending")
+        self.assertIsNone(association["task_run_id"])
         self.assertEqual(cursor["sequence"], 2)
         self.assertEqual(child["status"], "succeeded")
 
