@@ -298,6 +298,7 @@ class ObservationCatalogTests(unittest.TestCase):
                     partition_dir = self._write_verified_partition_fixture(
                         Path(directory), keyword_id=keyword_id, region_id=region_id
                     )
+                    db.commit()
                     with self.assertRaisesRegex(RuntimeError, "provenance_mismatches=1"):
                         backfill_lineage_observation_index(
                             db, partition_dir,
