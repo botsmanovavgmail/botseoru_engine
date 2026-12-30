@@ -541,12 +541,13 @@ class TaskRunCatalogTests(unittest.TestCase):
 
     def test_reconciliation_does_not_reopen_filtered_or_cancelled_tasks(self):
         with connect(self.db) as db:
-            db.execute(
+            db.executemany(
                 "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
-                "VALUES ('KW2','query two','query two','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                "VALUES (?,?,?,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                [("KW2", "query two", "query two"), ("KW-FILTERED", "filtered", "filtered")],
             )
             for task_id, keyword_id, status in (
-                ("EXP-FILTERED", "KW", "filtered"),
+                ("EXP-FILTERED", "KW-FILTERED", "filtered"),
                 ("EXP-CANCELLED", "KW2", "cancelled"),
             ):
                 db.execute(
