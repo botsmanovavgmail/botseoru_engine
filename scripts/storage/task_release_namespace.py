@@ -161,7 +161,34 @@ def resolve_task_namespace_from_inventory(task_id: str, report: dict) -> dict:
             "task_id": task_id,
             "ambiguous_tags": sorted(tag for tag in ambiguous_legacy if isinstance(tag, str)),
         }
-    if inventory_status != "payload_validation_required":
+    if inventory_status == "blocked":
+        # A newly published V2 intent necessarily has no result yet. The
+        # complete inventory therefore reports a pending paid attempt as
+        # globally blocked; permit only that exact single-task transitional
+        # state so its owner can append the request reservation and later
+        # publish the result. Any unrelated blocker still blocks the gate.
+        blockers = [
+            item for item in report.get("legacy_and_v2_tasks", [])
+            if isinstance(item, dict) and (
+                item.get("status", "").endswith("without_intent")
+                or item.get("status", "").endswith("without_result")
+                or item.get("status", "").startswith("duplicate_")
+                or item.get("status", "").endswith("no_result")
+            )
+        ]
+        allowed_pending_v2 = (
+            not report.get("ambiguous_legacy_tags")
+            and not report.get("invalid_task_tags")
+            and len(blockers) == 1
+            and blockers[0].get("namespace") == "v2"
+            and blockers[0].get("task_id_sha256") == digest
+            and blockers[0].get("status") == "v2_ambiguous_paid_attempt_no_result"
+            and len(blockers[0].get("intent_tags", [])) == 1
+            and blockers[0].get("result_tags") == []
+        )
+        if not allowed_pending_v2:
+            return {"status": "blocked_inventory", "task_id": task_id}
+    elif inventory_status != "payload_validation_required":
         return {"status": "blocked_inventory", "task_id": task_id}
     if len(matching_v2) > 1 or len(matching_legacy) > 1:
         return {"status": "duplicate_namespace_records", "task_id": task_id}
