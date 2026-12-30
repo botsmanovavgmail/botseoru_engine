@@ -491,6 +491,135 @@ def mark_v2_task_attempt_started(
     }
 
 
+def stage_v2_task_result(
+    repo: str, task_id: str, result_file: str | Path, runner=None, *,
+    owner_token: str | None = None,
+) -> dict:
+    """Publish a V2 result CSV and schema-v4 binding for its verified owner."""
+    _validate_task_id(task_id)
+    source = Path(result_file)
+    if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
+        raise ValueError("task result must be a non-empty existing regular file")
+    owner_token = _require_task_owner_token(repo, task_id, owner_token, "result staging")
+    from scripts.storage.task_release_inventory import fetch_task_release_inventory
+    from scripts.storage.task_release_namespace import (
+        resolve_task_namespace_from_inventory, v2_intent_run_id, v2_result_run_id,
+    )
+    from scripts.storage.task_release_schema_v4 import build_v2_result_binding_payload
+
+    command_runner = runner or subprocess.run
+    inventory = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution = resolve_task_namespace_from_inventory(task_id, inventory)
+    intent_run_id = v2_intent_run_id(task_id)
+    result_run_id = v2_result_run_id(task_id)
+    intent_tag = f"wordstat-{intent_run_id}"
+    result_tag = f"wordstat-{result_run_id}"
+    if (
+        resolution.get("status") != "v2_payload_validation_required"
+        or resolution.get("intent_tags") != [intent_tag]
+        or resolution.get("result_tags") not in ([], [result_tag])
+    ):
+        raise RuntimeError(
+            f"V2 task namespace is not uniquely verified for result staging: "
+            f"{resolution.get('status')}"
+        )
+
+    marker_name = f"wordstat-task-{task_id}.intent.json"
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-stage-owner-") as directory:
+        marker = _verify_intent_for_ledger_run_id(
+            repo, task_id, intent_run_id, Path(directory) / "intent", command_runner,
+            expected_asset_identities=_inventory_asset_identities(
+                inventory, intent_tag,
+                {marker_name, f"{marker_name}.manifest.json"},
+            ),
+        )
+        intent_payload = json.loads(marker.read_text(encoding="utf-8"))
+    if intent_payload.get("owner_token") != owner_token:
+        raise RuntimeError(f"V2 task intent owner token mismatch for {task_id}; refusing result staging")
+    provenance = intent_payload["provenance"]
+    canonical_name = f"wordstat-task-{task_id}.csv"
+    binding_name = _result_binding_name(task_id)
+    source_bytes = source.read_bytes()
+    if not source_bytes:
+        raise ValueError("task result must be a non-empty existing file")
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    binding = build_v2_result_binding_payload(task_id, source_bytes, provenance)
+
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-task-stage-") as directory:
+        root = Path(directory)
+        canonical = root / canonical_name
+        canonical.write_bytes(source_bytes)
+        if (
+            canonical.stat().st_size != len(source_bytes)
+            or hashlib.sha256(canonical.read_bytes()).hexdigest() != digest
+        ):
+            raise RuntimeError("V2 task result staging snapshot failed byte verification")
+        # Re-read the owner marker immediately before publishing result bytes.
+        with tempfile.TemporaryDirectory(prefix="wordstat-v2-stage-owner-recheck-") as owner_dir:
+            owner_marker = _verify_intent_for_ledger_run_id(
+                repo, task_id, intent_run_id, Path(owner_dir) / "intent", command_runner,
+            )
+            owner_payload = json.loads(owner_marker.read_text(encoding="utf-8"))
+        if owner_payload != intent_payload or owner_payload.get("owner_token") != owner_token:
+            raise RuntimeError(f"V2 task intent owner changed before result publication for {task_id}")
+        manifest = upload_partition(
+            repo, result_run_id, canonical, runner=command_runner,
+            allowed_additional_assets={binding_name},
+        )
+        result_assets = _asset_names(repo, result_tag, command_runner)
+        if result_assets is None:
+            raise RuntimeError("V2 task result Release disappeared before binding publication")
+        if binding_name not in result_assets:
+            binding_path = root / binding_name
+            binding_path.write_text(
+                json.dumps(binding, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\\n",
+                encoding="utf-8",
+            )
+            _run(
+                ["gh", "release", "upload", result_tag, str(binding_path), "--repo", repo],
+                command_runner,
+            )
+        verify_dir = root / "binding-readback"
+        _run(
+            ["gh", "release", "download", result_tag, "--repo", repo,
+             "--pattern", binding_name, "--dir", str(verify_dir)],
+            command_runner,
+        )
+        remote_binding_path = verify_dir / binding_name
+        if not remote_binding_path.is_file() or remote_binding_path.is_symlink():
+            raise RuntimeError("V2 task result binding could not be read back")
+        remote_binding = json.loads(remote_binding_path.read_text(encoding="utf-8"))
+        if remote_binding != binding:
+            raise RuntimeError("Immutable V2 task result binding conflicts with local result")
+
+    expected_assets = {
+        canonical_name, f"{canonical_name}.manifest.json", binding_name,
+    }
+    if _asset_names(repo, result_tag, command_runner) != expected_assets:
+        raise RuntimeError(f"V2 task result Release inventory is incomplete or unexpected for {task_id}")
+    inspected = inspect_v2_task_recovery(repo, task_id, runner=command_runner)
+    if (
+        inspected.get("status") != "verified_result_restorable"
+        or inspected.get("csv_sha256") != digest
+        or inspected.get("binding_sha256") != binding["binding_sha256"]
+    ):
+        raise RuntimeError(
+            f"V2 task result failed final recovery verification for {task_id}: "
+            f"{inspected.get('status')}"
+        )
+    return {
+        "task_id": task_id,
+        "file": canonical_name,
+        "size_bytes": len(source_bytes),
+        "sha256": digest,
+        "namespace": "v2",
+        "storage_locator": f"github-release://{result_tag}/{canonical_name}",
+        "provenance": provenance,
+        "binding_sha256": binding["binding_sha256"],
+        "manifest": manifest,
+    }
+
+
 def stage_task_result(
     repo: str, task_id: str, result_file: str | Path, runner=None, *, owner_token: str | None = None
 ) -> dict:
