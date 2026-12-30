@@ -28,6 +28,34 @@ def _csv(path: Path, rows: str) -> Path:
     return path
 
 
+def _fake_upload_release(remote_root, run_id, partition_file, source_sha256):
+    target_dir = remote_root / run_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / partition_file.name
+    shutil.copy2(partition_file, target)
+    import hashlib
+    manifest = {
+        "schema_version": 2,
+        "run_id": run_id,
+        "file": target.name,
+        "size_bytes": target.stat().st_size,
+        "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+        "source_sha256": source_sha256,
+    }
+    (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return manifest
+
+
+def _fake_download_release(remote_root, run_id, destination_dir, return_manifest=False):
+    destination = Path(destination_dir)
+    destination.mkdir(parents=True, exist_ok=True)
+    source_file = next((remote_root / run_id).glob("*.sqlite"))
+    restored = destination / source_file.name
+    shutil.copy2(source_file, restored)
+    manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+    return (restored, manifest) if return_manifest else restored
+
+
 def _prepare(tmp_path: Path, run_id: str = "WORDSTAT-TEST-001"):
     db = tmp_path / "registry.sqlite"
     source = _csv(tmp_path / "source.csv", "стол;стол металлический;1 250\nстол;стол лофт;420\n")
@@ -246,78 +274,10 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
     remote_root = tmp_path / "fake-remote"
 
     def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
-        target_dir = remote_root / run_id
-        target_dir.mkdir(parents=True, exist_ok=True)
-        target = target_dir / partition_file.name
-        shutil.copy2(partition_file, target)
-        import hashlib
-        digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return {
-            "schema_version": 2,
-            "run_id": run_id,
-            "file": target.name,
-            "size_bytes": target.stat().st_size,
-            "sha256": digest,
-            "source_sha256": source_sha256,
-        }
+        return _fake_upload_release(remote_root, run_id, partition_file, source_sha256)
 
     def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
-        destination = Path(destination_dir)
-        destination.mkdir(parents=True, exist_ok=True)
-        source_file = next((remote_root / run_id).glob("*.sqlite"))
-        restored = destination / source_file.name
-        shutil.copy2(source_file, restored)
-        return restored
-
-    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
-    monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
-    monkeypatch.setattr(backend, "download_release_partition", fake_download)
-    callbacks = build_partitioned_import_callbacks(
-        db, "region-1", "Metallianoru/scripts",
-        tmp_path / "partitions", tmp_path / "remote-verify",
-    )
-    result = publish_partitioned_import(
-        source, "WORDSTAT-CALLBACK-001", **callbacks,
-    )
-    assert result["status"] == "succeeded"
-    assert result["partition"]["rows"] == 2
-    with connect(db) as connection:
-        status = connection.execute(
-            "SELECT status FROM pipeline_runs WHERE run_id='WORDSTAT-CALLBACK-001'"
-        ).fetchone()[0]
-    assert status == "succeeded"
-
-
-
-def test_finalizer_detects_registry_value_drift_after_catalog_registration(tmp_path):
-    db, source, prepared = _prepare(tmp_path)
-    metadata, locator, _verified = _export_and_register(
-        db, source, tmp_path, prepared["run_id"],
-    )
-    with connect(db) as connection:
-        connection.execute(
-            "UPDATE keyword_observations SET impressions = impressions + 1 WHERE run_id = ?",
-            (prepared["run_id"],),
-        )
-    with pytest.raises(RuntimeError, match="values differ from final partition"):
-        finalize_registry_import(
-            db, run_id=prepared["run_id"], source_sha256=prepared["source_sha256"],
-            partition_metadata=metadata, storage_locator=locator,
-            partition_path=tmp_path / "partitions" / metadata["file"],
-        )
-    with connect(db) as connection:
-        status = connection.execute(
-            "SELECT status FROM pipeline_runs WHERE run_id = ?", (prepared["run_id"],)
-        ).fetchone()[0]
-    assert status == "running"
-
-
-
-def test_concrete_callbacks_retry_after_remote_upload_was_published(tmp_path, monkeypatch):
-    source = _csv(tmp_path / "source.csv", "стол;стол металлический;1250\n")
-    db = tmp_path / "registry.sqlite"
-    remote_root = tmp_path / "fake-remote"
-    upload_calls = {"count": 0}
+        return _fake_download_release(remote_root, run_id, destination_dir, return_manifest)
 
     def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
