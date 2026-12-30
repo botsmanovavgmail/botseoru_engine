@@ -331,9 +331,6 @@ def test_concrete_callbacks_retry_after_remote_upload_was_published(tmp_path, mo
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        upload_calls["count"] += 1
-        if upload_calls["count"] == 1:
-            raise RuntimeError("simulated crash after remote asset publication")
         manifest = {
             "schema_version": 2,
             "run_id": run_id,
@@ -343,6 +340,9 @@ def test_concrete_callbacks_retry_after_remote_upload_was_published(tmp_path, mo
             "source_sha256": source_sha256,
         }
         (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        upload_calls["count"] += 1
+        if upload_calls["count"] == 1:
+            raise RuntimeError("simulated crash after remote asset publication")
         return manifest
 
     def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
