@@ -269,6 +269,7 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
         shutil.copy2(source_file, restored)
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
@@ -344,6 +345,7 @@ def test_concrete_callbacks_retry_after_remote_upload_was_published(tmp_path, mo
         shutil.copy2(source_file, restored)
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
@@ -478,6 +480,7 @@ def test_concrete_callbacks_retry_after_catalog_registration_before_finalize(tmp
         shutil.copy2(source_file, restored)
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
@@ -535,6 +538,7 @@ def test_concrete_callbacks_accept_valid_zero_observation_result(tmp_path, monke
         shutil.copy2(source_file, restored)
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
