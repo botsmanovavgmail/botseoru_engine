@@ -428,7 +428,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 "VALUES ('OBS-1','KW-1','225','SOURCE','partition-enqueue-SOURCE-225')"
             )
             db.execute(
-                "UPDATE semantic_expansion_tasks SET status='collected' WHERE task_id IN ('EXP-2','EXP-3')"
+                "UPDATE semantic_expansion_tasks SET status='filtered' WHERE task_id IN ('EXP-2','EXP-3')"
             )
             db.execute("DELETE FROM semantic_expansion_lineage WHERE task_id='EXP-1'")
             db.execute("DELETE FROM semantic_expansion_tasks WHERE task_id='EXP-1'")
