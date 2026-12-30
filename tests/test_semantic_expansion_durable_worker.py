@@ -218,7 +218,9 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         result = self.run_worker(max_tasks=1)
         self.assertEqual(result["selected"], 1)
         self.assertEqual(self.events[0], ("preflight", ["EXP-1", "EXP-2", "EXP-3"]))
-        self.assertEqual(self.events[1][0], "restore")
+        self.assertEqual(self.events[1], ("preflight", ["EXP-1", "EXP-2", "EXP-3"]))
+        self.assertEqual(self.events[2][0], "restore")
+
     def test_preflight_includes_collected_tasks_for_rate_limit_recovery(self):
         with connect(self.db) as db:
             db.execute(
@@ -227,7 +229,8 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         result = self.run_worker(max_tasks=1)
         self.assertEqual(result["selected"], 1)
         self.assertEqual(self.events[0], ("preflight", ["EXP-1", "EXP-2", "EXP-3"]))
-        self.assertEqual(self.events[1][0], "restore")
+        self.assertEqual(self.events[1], ("preflight", ["EXP-1", "EXP-2", "EXP-3"]))
+        self.assertEqual(self.events[2][0], "restore")
 
     def test_existing_durable_result_restores_without_collecting(self):
         self.durable["EXP-1"] = CSV.encode()
@@ -414,6 +417,14 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             db.execute(
                 "INSERT INTO keyword_observations(observation_id,keyword_id,run_id,base_phrase,region_id,impressions,collected_at) "
                 "VALUES ('OBS-1','KW-1','SOURCE','metal desk','225',10,'2026-01-01T00:00:00Z')"
+            )
+            from scripts.storage.observation_catalog import register_partition
+            register_partition(
+                db, partition_id="partition-source-replay", run_id="SOURCE",
+                file_name="source-replay.sqlite", schema_version=1, row_count=1,
+                sha256="b" * 64, storage_locator="github-release://source-replay",
+                verified_at="2026-01-01T00:00:00Z",
+                observation_records=[("OBS-1", "KW-1", "225")],
             )
             db.execute("DELETE FROM semantic_expansion_tasks WHERE task_id='EXP-1'")
 
