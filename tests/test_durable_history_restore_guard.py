@@ -217,12 +217,12 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
         read_events.return_value = [
             {
                 "sequence": 1, "event_hash": "a" * 64,
-                "event_type": "batch_created",
+                "event_type": "batch_created", "recorded_at": "t0",
                 "payload": {"batch_run_id": "batch-a", "task_ids": ["task-a", "task-b"]},
             },
             {
                 "sequence": 2, "event_hash": "b" * 64,
-                "event_type": "batch_finalized",
+                "event_type": "batch_finalized", "recorded_at": "t1",
                 "payload": {"batch_run_id": "batch-a", "status": "succeeded",
                             "counts": {}, "total": 2, "outcome_fingerprint": "0" * 64},
             },
