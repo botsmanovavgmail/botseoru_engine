@@ -314,7 +314,7 @@ class GithubReleaseStoreTests(unittest.TestCase):
                 )
                 return subprocess.CompletedProcess(args, 0, "", "")
             return self.gh(args, check, capture_output, text)
-        with self.assertRaisesRegex(RuntimeError, "inventory is incomplete"):
+        with self.assertRaisesRegex(RuntimeError, "selection is incomplete"):
             download_partition(
                 "Metallianoru/scripts", "run-A", self.root / "restore", omit_manifest
             )
