@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from scripts.storage.task_release_inventory import classify_task_release_inventory
 from scripts.storage.task_release_namespace import (
     resolve_task_namespace_from_inventory,
     task_id_digest,
@@ -25,6 +26,27 @@ class V2TaskNamespaceResolutionTests(unittest.TestCase):
                 "status": "v2_ambiguous_paid_attempt_no_result",
             }],
         }
+
+    def test_v2_tag_prefix_is_disjoint_from_legacy_and_inventory_recognizes_it(self):
+        task_id = "EXP-42"
+        tag = f"wordstat-{v2_intent_run_id(task_id)}"
+        self.assertFalse(tag.startswith("wordstat-TASK-"))
+        report = classify_task_release_inventory(
+            [{
+                "id": 1,
+                "tag_name": tag,
+                "draft": False,
+                "prerelease": False,
+                "assets": [],
+            }],
+            [{
+                "ref": f"refs/tags/{tag}",
+                "object": {"sha": "a" * 40, "type": "commit"},
+            }],
+        )
+        self.assertEqual(report["inventory_status"], "blocked")
+        resolved = resolve_task_namespace_from_inventory(task_id, report)
+        self.assertEqual(resolved["status"], "v2_payload_validation_required")
 
     def test_owner_can_resolve_its_only_pending_v2_intent(self):
         report = self.pending_v2_report()
