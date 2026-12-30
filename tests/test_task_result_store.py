@@ -470,8 +470,6 @@ class TaskResultStoreTests(unittest.TestCase):
             stage_task_result("Metallianoru/scripts", "../EXP-42", self.source, self.gh)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
     def test_ambiguous_legacy_task_tag_is_rejected_before_release_creation(self):
         with self.assertRaisesRegex(TaskAttemptInProgressError, "collision-free V2"):
@@ -481,3 +479,6 @@ if __name__ == "__main__":
         self.assertNotIn(
             "wordstat-TASK-INTENT-INTENT-EXP-42", self.gh.releases
         )
+
+if __name__ == "__main__":
+    unittest.main()
