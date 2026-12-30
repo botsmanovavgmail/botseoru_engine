@@ -301,7 +301,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 on_request_reserved("req-EXP-1", 1700000001.0)
             self.events.append(("paid_call", topics[0]))
             Path(destination).write_text(CSV, encoding="utf-8")
-        def importer(path, db_path, region, run_id, allow_empty=False):
+        def importer(path, db_path, region, run_id, allow_empty=False, durable_task=None):
             self.events.append((
                 "import",
                 run_id,
