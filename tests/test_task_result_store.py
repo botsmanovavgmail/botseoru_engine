@@ -1,0 +1,474 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from scripts.storage.task_result_store import (
+    mark_task_attempt_started,
+    record_task_request_event,
+    restore_task_request_events,
+    restore_task_result,
+    stage_task_result,
+    TaskAttemptInProgressError,
+    _ensure_request_ledger_capacity,
+)
+from tests.test_github_release_store import FakeGh
+
+
+class TaskResultStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.source = self.root / "EXP-42.csv"
+        self.source.write_text(
+            "Базовый запрос;Поисковая фраза;Количество показов (в месяц)\n"
+            "стол;стол металлический;123\n",
+            encoding="utf-8",
+        )
+        self.gh = FakeGh()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_stage_and_restore_one_task_result(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        staged = stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+        self.assertEqual(staged["task_id"], "EXP-42")
+        restored = restore_task_result(
+            "Metallianoru/scripts", "EXP-42", self.root / "restored", self.gh
+        )
+        self.assertEqual(restored.read_bytes(), self.source.read_bytes())
+
+    def test_concurrent_first_intent_publishers_cannot_both_claim_task(self):
+        nested = {"started": False}
+
+        def interleaved_runner(args, check, capture_output, text):
+            if (not nested["started"] and args[1:3] == ["release", "view"]
+                    and args[3] == "wordstat-TASK-INTENT-EXP-42"):
+                nested["started"] = True
+                try:
+                    self.gh(args, check, capture_output, text)
+                except subprocess.CalledProcessError:
+                    # This runner observed "not found"; let a competing runner
+                    # publish before this stale observation returns to its caller.
+                    mark_task_attempt_started(
+                        "Metallianoru/scripts", "EXP-42", self.gh
+                    )
+                    raise
+            return self.gh(args, check, capture_output, text)
+
+        with self.assertRaisesRegex(RuntimeError, "different partition data"):
+            mark_task_attempt_started(
+                "Metallianoru/scripts", "EXP-42", interleaved_runner
+            )
+
+        marker = json.loads(
+            self.gh.releases["wordstat-TASK-INTENT-EXP-42"][
+                "wordstat-task-EXP-42.intent.json"
+            ]
+        )
+        self.assertEqual(marker["schema_version"], 2)
+        self.assertRegex(marker["owner_token"], r"^[0-9a-f]{32}$")
+        with self.assertRaises(TaskAttemptInProgressError):
+            mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+
+    def test_missing_release_returns_none(self):
+        self.assertIsNone(
+            restore_task_result(
+                "Metallianoru/scripts", "EXP-42", self.root / "restored", self.gh
+            )
+        )
+
+    def test_access_error_is_not_treated_as_missing_result(self):
+        def inaccessible(args, check, capture_output, text):
+            raise subprocess.CalledProcessError(
+                1, args, stderr="HTTP 404: Not Found"
+            )
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            restore_task_result(
+                "Metallianoru/scripts", "EXP-42", self.root / "restored", inaccessible
+            )
+
+    def test_exact_stage_retry_is_idempotent(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        first = stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+        second = stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+        self.assertEqual(first["sha256"], second["sha256"])
+
+    def test_partial_task_result_upload_is_resumed_on_retry(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        crashed = {"done": False}
+
+        def crash_after_first_asset(args, check, capture_output, text):
+            result = self.gh(args, check, capture_output, text)
+            if args[1:3] == ["release", "upload"] and args[3] == "wordstat-TASK-EXP-42" and not crashed["done"]:
+                crashed["done"] = True
+                raise subprocess.CalledProcessError(1, args, stderr="simulated runner stop")
+            return result
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            stage_task_result(
+                "Metallianoru/scripts", "EXP-42", self.source, crash_after_first_asset
+            )
+        self.assertEqual(
+            set(self.gh.releases["wordstat-TASK-EXP-42"]),
+            {"wordstat-task-EXP-42.csv"},
+        )
+
+        staged = stage_task_result(
+            "Metallianoru/scripts", "EXP-42", self.source, self.gh
+        )
+        self.assertEqual(staged["task_id"], "EXP-42")
+        self.assertEqual(
+            set(self.gh.releases["wordstat-TASK-EXP-42"]),
+            {
+                "wordstat-task-EXP-42.csv",
+                "wordstat-task-EXP-42.csv.manifest.json",
+            },
+        )
+
+    def test_changed_task_result_fails_closed(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+        self.source.write_text("different result", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "different partition data"):
+            stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+
+
+    def test_existing_intent_without_request_reservation_blocks_takeover(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        with self.assertRaises(TaskAttemptInProgressError):
+            restore_task_result(
+                "Metallianoru/scripts", "EXP-42", self.root / "restored", self.gh
+            )
+        with self.assertRaises(TaskAttemptInProgressError):
+            mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+
+
+    def test_intent_with_request_reservation_without_result_still_blocks(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-uncertain", 1700000001.0,
+            runner=self.gh,
+        )
+        with self.assertRaises(TaskAttemptInProgressError):
+            restore_task_result(
+                "Metallianoru/scripts", "EXP-42", self.root / "restored", self.gh
+            )
+
+    def test_result_restore_rejects_tampered_request_ledger(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+        )
+        stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+
+        checkpoint = "ledger-checkpoint-00000001.json"
+        payload = json.loads(
+            self.gh.releases["wordstat-TASK-INTENT-EXP-42"][checkpoint]
+        )
+        payload["event_hash"] = "f" * 64
+        self.gh.releases["wordstat-TASK-INTENT-EXP-42"][checkpoint] = (
+            json.dumps(payload, sort_keys=True) + "\\n"
+        ).encode("utf-8")
+
+        with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+            restore_task_result(
+                "Metallianoru/scripts", "EXP-42", self.root / "restored", self.gh
+            )
+
+    def test_restore_repairs_csv_uploaded_before_manifest_crash(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        crashed = {"done": False}
+
+        def crash_after_first_asset(args, check, capture_output, text):
+            result = self.gh(args, check, capture_output, text)
+            if (args[1:3] == ["release", "upload"]
+                    and args[3] == "wordstat-TASK-EXP-42"
+                    and not crashed["done"]):
+                crashed["done"] = True
+                raise subprocess.CalledProcessError(1, args, stderr="simulated runner stop")
+            return result
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            stage_task_result(
+                "Metallianoru/scripts", "EXP-42", self.source, crash_after_first_asset
+            )
+        self.assertEqual(
+            set(self.gh.releases["wordstat-TASK-EXP-42"]),
+            {"wordstat-task-EXP-42.csv"},
+        )
+
+        restored = restore_task_result(
+            "Metallianoru/scripts", "EXP-42", self.root / "repaired", self.gh
+        )
+        self.assertEqual(restored.read_bytes(), self.source.read_bytes())
+        self.assertEqual(
+            set(self.gh.releases["wordstat-TASK-EXP-42"]),
+            {
+                "wordstat-task-EXP-42.csv",
+                "wordstat-task-EXP-42.csv.manifest.json",
+            },
+        )
+
+    def test_result_cannot_be_staged_before_intent_marker(self):
+        with self.assertRaisesRegex(RuntimeError, "before its paid-attempt marker"):
+            stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+
+    def test_partial_intent_marker_blocks_automatic_takeover(self):
+        crashed = {"done": False}
+
+        def crash_after_first_asset(args, check, capture_output, text):
+            result = self.gh(args, check, capture_output, text)
+            if args[1:3] == ["release", "upload"] and args[3] == "wordstat-TASK-INTENT-EXP-42" and not crashed["done"]:
+                crashed["done"] = True
+                raise subprocess.CalledProcessError(1, args, stderr="simulated runner stop")
+            return result
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            mark_task_attempt_started(
+                "Metallianoru/scripts", "EXP-42", crash_after_first_asset
+            )
+        self.assertEqual(len(self.gh.releases["wordstat-TASK-INTENT-EXP-42"]), 1)
+
+        with self.assertRaises(TaskAttemptInProgressError):
+            mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        self.assertEqual(len(self.gh.releases["wordstat-TASK-INTENT-EXP-42"]), 1)
+
+
+    def test_duplicate_attempt_marker_with_reserved_request_is_not_reused(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+        )
+        with self.assertRaises(TaskAttemptInProgressError):
+            mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+
+
+    def test_request_events_are_append_only_idempotent_and_restorable(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-2", 1700000002.0, runner=self.gh
+        )
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+        )
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+        )
+        events = restore_task_request_events(
+            "Metallianoru/scripts", "EXP-42", runner=self.gh
+        )
+        self.assertEqual(events, [
+            {"request_id": "req-1", "service": "yandex_wordstat", "requested_at": 1700000001.0},
+            {"request_id": "req-2", "service": "yandex_wordstat", "requested_at": 1700000002.0},
+        ])
+
+    def test_request_ledger_capacity_requires_two_slots_before_append(self):
+        _ensure_request_ledger_capacity(998)
+        with self.assertRaisesRegex(RuntimeError, "insufficient room"):
+            _ensure_request_ledger_capacity(999)
+        with self.assertRaises(ValueError):
+            _ensure_request_ledger_capacity(-1)
+
+    def test_request_ledger_rejects_unexpected_release_assets(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        self.gh.releases["wordstat-TASK-INTENT-EXP-42"]["unrelated.bin"] = b"unexpected"
+        with self.assertRaisesRegex(RuntimeError, "unexpected asset"):
+            restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
+
+    def test_request_ledger_detects_deleted_event(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
+        del self.gh.releases["wordstat-TASK-INTENT-EXP-42"]["request-event-00000001.json"]
+        with self.assertRaisesRegex(RuntimeError, "Missing API request event or checkpoint"):
+            restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
+
+    def test_deleted_event_and_checkpoint_tail_is_detected_by_independent_anchor(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+        )
+        assets = self.gh.releases["wordstat-TASK-INTENT-EXP-42"]
+        del assets["request-event-00000001.json"]
+        del assets["ledger-checkpoint-00000001.json"]
+        with self.assertRaisesRegex(RuntimeError, "sequence mismatch"):
+            restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
+
+    def test_crash_after_checkpoint_reconciles_anchor_before_next_request(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+
+        from scripts.storage.task_request_anchor_store import _anchor_tag
+        anchor_tag = _anchor_tag("EXP-42")
+
+        def crash_before_anchor_upload(args, check, capture_output, text):
+            if args[1:3] == ["release", "upload"] and args[3] == anchor_tag:
+                raise RuntimeError("synthetic crash before anchor publication")
+            return self.gh(args, check, capture_output, text)
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic crash"):
+            record_task_request_event(
+                "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0,
+                runner=crash_before_anchor_upload,
+            )
+
+        # The next restore validates the full ledger and safely completes the
+        # missing anchor before any later request can be reserved.
+        events = restore_task_request_events(
+            "Metallianoru/scripts", "EXP-42", runner=self.gh
+        )
+        self.assertEqual(len(events), 1)
+        self.assertIn("anchor-EXP-42-00000001.json", self.gh.releases[anchor_tag])
+
+    def test_restore_repairs_single_uncheckpointed_tail_before_http_can_start(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        interrupted = {"done": False}
+
+        def crash_before_checkpoint_upload(args, check, capture_output, text):
+            if (
+                args[1:3] == ["release", "upload"]
+                and __import__("pathlib").Path(args[4]).name
+                == "ledger-checkpoint-00000001.json"
+                and not interrupted["done"]
+            ):
+                interrupted["done"] = True
+                raise RuntimeError("synthetic crash before checkpoint upload")
+            return self.gh(args, check, capture_output, text)
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic crash"):
+            record_task_request_event(
+                "Metallianoru/scripts", "EXP-42", "req-tail", 1700000001.0,
+                runner=crash_before_checkpoint_upload,
+            )
+
+        assets = self.gh.releases["wordstat-TASK-INTENT-EXP-42"]
+        self.assertIn("request-event-00000001.json", assets)
+        self.assertNotIn("ledger-checkpoint-00000001.json", assets)
+
+        restored = restore_task_request_events(
+            "Metallianoru/scripts", "EXP-42", runner=self.gh
+        )
+        self.assertEqual(restored, [{
+            "request_id": "req-tail",
+            "service": "yandex_wordstat",
+            "requested_at": 1700000001.0,
+        }])
+        self.assertIn("ledger-checkpoint-00000001.json", assets)
+        from scripts.storage.task_request_anchor_store import _anchor_tag
+        self.assertIn(
+            "anchor-EXP-42-00000001.json",
+            self.gh.releases[_anchor_tag("EXP-42")],
+        )
+
+    def test_multiple_missing_tail_checkpoints_fail_closed(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        for index in range(1, 3):
+            record_task_request_event(
+                "Metallianoru/scripts", "EXP-42", f"req-{index}",
+                1700000000.0 + index, runner=self.gh,
+            )
+        assets = self.gh.releases["wordstat-TASK-INTENT-EXP-42"]
+        del assets["ledger-checkpoint-00000001.json"]
+        del assets["ledger-checkpoint-00000002.json"]
+        with self.assertRaisesRegex(RuntimeError, "Missing API request event or checkpoint"):
+            restore_task_request_events(
+                "Metallianoru/scripts", "EXP-42", runner=self.gh
+            )
+        self.assertNotIn("ledger-checkpoint-00000001.json", assets)
+        self.assertNotIn("ledger-checkpoint-00000002.json", assets)
+
+    def test_request_ledger_detects_checkpoint_tampering(self):
+
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
+        name = "ledger-checkpoint-00000001.json"
+        payload = json.loads(self.gh.releases["wordstat-TASK-INTENT-EXP-42"][name])
+        payload["event_hash"] = "f" * 64
+        self.gh.releases["wordstat-TASK-INTENT-EXP-42"][name] = (json.dumps(payload, sort_keys=True) + "\n").encode()
+        with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+            restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
+
+    def test_uncheckpointed_legacy_events_fail_closed(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        self.gh.releases["wordstat-TASK-INTENT-EXP-42"]["request-legacy.json"] = json.dumps({
+            "schema_version": 1, "task_id": "EXP-42", "request_id": "legacy",
+            "service": "yandex_wordstat", "requested_at": 1700000001.0,
+        }).encode()
+        with self.assertRaisesRegex(RuntimeError, "Uncheckpointed legacy API request events"):
+            restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
+    def test_request_ledger_detects_valid_json_tampering(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
+        name = "request-event-00000001.json"
+        payload = json.loads(self.gh.releases["wordstat-TASK-INTENT-EXP-42"][name])
+        payload["requested_at"] = 1700000099.0
+        self.gh.releases["wordstat-TASK-INTENT-EXP-42"][name] = (json.dumps(payload, sort_keys=True) + "\n").encode()
+        with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+            restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
+
+    def test_request_ledger_detects_missing_middle_event_and_checkpoint(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        for index in range(1, 4):
+            record_task_request_event("Metallianoru/scripts", "EXP-42", f"req-{index}", 1700000000.0 + index, runner=self.gh)
+        assets = self.gh.releases["wordstat-TASK-INTENT-EXP-42"]
+        del assets["request-event-00000002.json"]
+        del assets["ledger-checkpoint-00000002.json"]
+        with self.assertRaisesRegex(RuntimeError, "Missing or extra event/checkpoint sequence"):
+            restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
+
+    def test_request_event_assets_are_sequence_scoped_and_legacy_names_restore(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        record_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+        )
+        assets = self.gh.releases["wordstat-TASK-INTENT-EXP-42"]
+        self.assertIn("request-event-00000001.json", assets)
+        # Existing Releases created before the sequence-scoped naming change
+        # remain readable; the payload and independent anchor are unchanged.
+        assets["request-req-1.json"] = assets.pop("request-event-00000001.json")
+        events = restore_task_request_events(
+            "Metallianoru/scripts", "EXP-42", runner=self.gh
+        )
+        self.assertEqual(events, [
+            {"request_id": "req-1", "service": "yandex_wordstat", "requested_at": 1700000001.0},
+        ])
+
+    def test_request_event_retry_is_idempotent_under_hash_chain(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        first = record_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
+        second = record_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
+        self.assertEqual(first, second)
+        self.assertEqual(len([name for name in self.gh.releases["wordstat-TASK-INTENT-EXP-42"] if name.startswith("request-")]), 1)
+    def test_request_event_requires_existing_intent_marker(self):
+        with self.assertRaisesRegex(RuntimeError, "before the task intent marker"):
+            record_task_request_event(
+                "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+            )
+
+    def test_task_result_release_rejects_unexpected_assets_on_restore(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+        self.gh.releases["wordstat-TASK-EXP-42"]["unrelated.bin"] = b"unexpected"
+        with self.assertRaisesRegex(RuntimeError, "asset inventory"):
+            restore_task_result(
+                "Metallianoru/scripts", "EXP-42", self.root / "restored", self.gh
+            )
+
+    def test_task_result_release_rejects_unexpected_assets_before_stage_retry(self):
+        mark_task_attempt_started("Metallianoru/scripts", "EXP-42", self.gh)
+        stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+        self.gh.releases["wordstat-TASK-EXP-42"]["unrelated.bin"] = b"unexpected"
+        with self.assertRaisesRegex(RuntimeError, "asset inventory"):
+            stage_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
+
+    def test_invalid_task_id_rejected(self):
+        with self.assertRaises(ValueError):
+            stage_task_result("Metallianoru/scripts", "../EXP-42", self.source, self.gh)
+
+
+if __name__ == "__main__":
+    unittest.main()
