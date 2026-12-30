@@ -86,7 +86,9 @@ class TaskResultStoreTests(unittest.TestCase):
                 "wordstat-task-EXP-42.intent.json"
             ]
         )
-        self.assertEqual(marker["schema_version"], 2)
+        self.assertEqual(marker["schema_version"], 4)
+        self.assertEqual(marker["namespace_version"], 2)
+        self.assertEqual(marker["provenance"]["region_id"], "225")
         self.assertRegex(marker["owner_token"], r"^[0-9a-f]{32}$")
         with self.assertRaises(TaskAttemptInProgressError):
             self.start_v2()
@@ -144,6 +146,7 @@ class TaskResultStoreTests(unittest.TestCase):
             {
                 "wordstat-task-EXP-42.csv",
                 "wordstat-task-EXP-42.csv.manifest.json",
+                "wordstat-task-EXP-42.result-binding.json",
             },
         )
 
@@ -219,6 +222,15 @@ class TaskResultStoreTests(unittest.TestCase):
             {"wordstat-task-EXP-42.csv"},
         )
 
+        with self.assertRaisesRegex(RuntimeError, "result_inventory"):
+            restore_task_result(
+                "Metallianoru/scripts", "EXP-42", self.root / "repaired", self.gh
+            )
+        # V2 recovery is read-only: the task owner may retry staging the
+        # exact same bytes, but restore never repairs a partial Release.
+        stage_v2_task_result(
+            "Metallianoru/scripts", "EXP-42", self.source, self.gh
+        )
         restored = restore_task_result(
             "Metallianoru/scripts", "EXP-42", self.root / "repaired", self.gh
         )
@@ -228,6 +240,7 @@ class TaskResultStoreTests(unittest.TestCase):
             {
                 "wordstat-task-EXP-42.csv",
                 "wordstat-task-EXP-42.csv.manifest.json",
+                "wordstat-task-EXP-42.result-binding.json",
             },
         )
 
@@ -268,12 +281,10 @@ class TaskResultStoreTests(unittest.TestCase):
         record_v2_task_request_event(
             "Metallianoru/scripts", "EXP-42", "req-2", 1700000002.0, runner=self.gh
         )
-        record_v2_task_request_event(
-            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
-        )
-        record_v2_task_request_event(
-            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
-        )
+        with self.assertRaisesRegex(RuntimeError, "reservation already exists"):
+            record_v2_task_request_event(
+                "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+            )
         events = restore_task_request_events(
             "Metallianoru/scripts", "EXP-42", runner=self.gh
         )
@@ -453,9 +464,9 @@ class TaskResultStoreTests(unittest.TestCase):
 
     def test_request_event_retry_is_idempotent_under_hash_chain(self):
         self.start_v2()
-        first = record_v2_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
-        second = record_v2_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
-        self.assertEqual(first, second)
+        record_v2_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
+        with self.assertRaisesRegex(RuntimeError, "reservation already exists"):
+            record_v2_task_request_event("Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh)
         self.assertEqual(len([name for name in self.gh.releases[self.intent_tag] if name.startswith("request-")]), 1)
     def test_request_event_requires_existing_intent_marker(self):
         with self.assertRaisesRegex(RuntimeError, "before the task intent marker"):
