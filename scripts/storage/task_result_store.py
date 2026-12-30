@@ -324,7 +324,19 @@ def mark_task_attempt_started(
     # creating a legacy intent. A legacy-only asset lookup cannot see a V2
     # intent/result and could otherwise permit a second paid collection.
     from scripts.storage.task_release_inventory import fetch_task_release_inventory
-    from scripts.storage.task_release_namespace import resolve_task_namespace_from_inventory
+    from scripts.storage.task_release_namespace import (
+        classify_legacy_tag, resolve_task_namespace_from_inventory,
+    )
+
+    # Reject a legacy tag that is ambiguous by grammar before publishing it.
+    # Otherwise the marker itself would create an ambiguous namespace and
+    # strand the task after the upload, even though no paid request was made.
+    legacy_tag_classification = classify_legacy_tag(tag)
+    if legacy_tag_classification.get("status") != "unique":
+        raise TaskAttemptInProgressError(
+            f"task {task_id} cannot use the legacy intent namespace; "
+            "a collision-free V2 intent publisher is required"
+        )
 
     inventory_before = fetch_task_release_inventory(repo, runner=command_runner)
     resolution_before = resolve_task_namespace_from_inventory(task_id, inventory_before)
