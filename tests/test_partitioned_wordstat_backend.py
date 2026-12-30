@@ -261,6 +261,9 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
             "source_sha256": source_sha256,
         }
         (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        upload_calls["count"] += 1
+        if upload_calls["count"] == 1:
+            raise RuntimeError("simulated crash after remote asset publication")
         return manifest
 
     def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
@@ -874,7 +877,7 @@ def test_snapshot_rollback_rejects_release_bound_to_different_csv_before_registr
         )
     assert not db.exists()
 
-def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tmp_path):
+def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tmp_path, monkeypatch):
     import hashlib
 
     source = _csv(
@@ -882,6 +885,7 @@ def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tm
         "стол;стол металлический;1250\\n",
     )
     db = tmp_path / "registry.sqlite"
+    monkeypatch.setattr(backend, "partition_release_exists", lambda *args, **kwargs: False)
     callbacks = build_partitioned_import_callbacks(
         db, "region-1", "Metallianoru/scripts",
         tmp_path / "partitions", tmp_path / "remote-verify",
@@ -914,7 +918,7 @@ def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tm
     assert catalog_count == 0
 
 
-def test_catalog_callbacks_reject_foreign_partition_identity(tmp_path):
+def test_catalog_callbacks_reject_foreign_partition_identity(tmp_path, monkeypatch):
     import hashlib
 
     source = _csv(
@@ -922,6 +926,7 @@ def test_catalog_callbacks_reject_foreign_partition_identity(tmp_path):
         "стол;стол металлический;1250\\n",
     )
     db = tmp_path / "registry.sqlite"
+    monkeypatch.setattr(backend, "partition_release_exists", lambda *args, **kwargs: False)
     callbacks = build_partitioned_import_callbacks(
         db, "region-1", "Metallianoru/scripts",
         tmp_path / "partitions", tmp_path / "remote-verify",
