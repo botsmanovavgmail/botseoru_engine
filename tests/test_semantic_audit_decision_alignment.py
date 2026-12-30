@@ -12,6 +12,11 @@ WORKING_DECISIONS = ROOT / "reports" / "semantic_expansion" / "semantic_expansio
 FULL_CORPUS_DECISIONS = ROOT / "reports" / "semantic_expansion" / "semantic_expansion_manual_review_decisions_2026-12-16.csv"
 FULL_CORPUS_SOURCE = ROOT / "reports" / "semantic_expansion" / "semantic_expansion_manual_review.csv"
 
+if not all(path.is_file() for path in (
+    WORKING_DECISIONS, FULL_CORPUS_DECISIONS, FULL_CORPUS_SOURCE,
+)):
+    raise unittest.SkipTest("manual-review corpus fixtures are not included in this public engine snapshot")
+
 
 class SemanticAuditDecisionAlignmentTests(unittest.TestCase):
     @classmethod
