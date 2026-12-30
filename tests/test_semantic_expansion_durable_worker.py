@@ -360,14 +360,10 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 "UPDATE semantic_expansion_tasks SET status='pending' WHERE task_id='EXP-1'"
             )
             child_run_id = task_collection_run_id("EXP-1")
+            db.execute("PRAGMA foreign_keys=OFF")
             db.execute("DELETE FROM pipeline_events WHERE run_id=?", (child_run_id,))
-            db.execute(
-                "UPDATE semantic_expansion_batch_tasks "
-                "SET task_run_id=NULL, outcome='pending', recorded_at='2026-01-03T00:00:00Z' "
-                "WHERE task_run_id=?",
-                (child_run_id,),
-            )
             db.execute("DELETE FROM pipeline_runs WHERE run_id=?", (child_run_id,))
+            db.execute("PRAGMA foreign_keys=ON")
             db.execute("DELETE FROM api_request_log")
         self.events.clear()
         second = self.run_real_worker(batch_id="BATCH-REAL-RESTORE")
