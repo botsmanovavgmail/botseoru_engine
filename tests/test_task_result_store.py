@@ -281,6 +281,9 @@ class TaskResultStoreTests(unittest.TestCase):
         record_v2_task_request_event(
             "Metallianoru/scripts", "EXP-42", "req-2", 1700000002.0, runner=self.gh
         )
+        record_v2_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
+        )
         with self.assertRaisesRegex(RuntimeError, "reservation already exists"):
             record_v2_task_request_event(
                 "Metallianoru/scripts", "EXP-42", "req-1", 1700000001.0, runner=self.gh
@@ -321,7 +324,7 @@ class TaskResultStoreTests(unittest.TestCase):
         assets = self.gh.releases[self.intent_tag]
         del assets["request-event-00000001.json"]
         del assets["ledger-checkpoint-00000001.json"]
-        with self.assertRaisesRegex(RuntimeError, "sequence mismatch"):
+        with self.assertRaisesRegex(RuntimeError, "anchor_ahead_blocked"):
             restore_task_request_events("Metallianoru/scripts", "EXP-42", runner=self.gh)
 
     def test_crash_after_checkpoint_reconciles_anchor_before_next_request(self):
