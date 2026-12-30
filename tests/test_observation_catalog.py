@@ -5,7 +5,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.storage.observation_catalog import (\n    backfill_lineage_observation_index, ensure_catalog_schema,\n    register_partition, verify_lineage_observation_index,\n)\nfrom scripts.storage.partitioned_wordstat import export_run_partition
+from scripts.storage.observation_catalog import (
+    backfill_lineage_observation_index, ensure_catalog_schema,
+    register_partition, verify_lineage_observation_index,
+)
+from scripts.storage.partitioned_wordstat import export_run_partition
 
 
 class ObservationCatalogTests(unittest.TestCase):
