@@ -9,9 +9,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: engine-validation-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   offline-tests:
