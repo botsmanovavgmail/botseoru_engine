@@ -233,6 +233,8 @@ class ObservationCatalogTests(unittest.TestCase):
             "INSERT INTO semantic_expansion_lineage VALUES ('task-1', ?, 'obs-1', ?)",
             (keyword_id, run_id),
         )
+        # The backfill API deliberately requires a quiescent connection.
+        self.db.commit()
 
     def _write_verified_partition_fixture(self, root: Path, *, keyword_id="KW-1", region_id="225"):
         source = root / "source.sqlite"
