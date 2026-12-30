@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests.queue_journal_test_utils import LocalQueueJournal
+from tests.queue_journal_test_utils import LocalQueueJournal, seed_task_enqueue_journal
 from pathlib import Path
 
 from common.database import connect, initialize_database
@@ -65,6 +65,10 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                     "VALUES (?, ?, '225',1,?,'pending',?,?, '2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
                     (f"EXP-{index}", keyword_id, keyword_id, 10-index, "SOURCE"),
                 )
+        seed_task_enqueue_journal(
+            self.db, "Metallianoru/scripts", self.queue_journal,
+        )
+        self.queue_journal.repositories.clear()
         self.durable = {}
         self.events = []
         self.fail_restore = False
