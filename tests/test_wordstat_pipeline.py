@@ -12,6 +12,7 @@ from scripts.importers.wordstat_importer import import_csv
 from common.rate_limit import reserve_api_request
 from common.config import DEFAULT_PHRASES_PER_TOPIC
 from scripts.planners.semantic_expansion_queue import enqueue_candidates
+from tests.queue_journal_test_utils import LocalQueueJournal
 
 
 HEADERS = [
@@ -160,6 +161,18 @@ class WordstatImporterTests(unittest.TestCase):
 
 
 class WordstatCollectorTests(unittest.TestCase):
+    def enqueue_with_local_journal(self, journal, db, *args, **kwargs):
+        with (
+            patch(
+                "scripts.storage.queue_journal_release_store.read_queue_events",
+                side_effect=lambda repo, stream_id: journal.events.get(stream_id, []),
+            ),
+            patch(
+                "scripts.storage.queue_journal_service.append_and_replay_queue_event",
+                side_effect=journal.append,
+            ),
+        ):
+            return enqueue_candidates(db, *args, **kwargs)
     def test_default_phrases_per_topic_is_api_maximum(self):
         self.assertEqual(DEFAULT_PHRASES_PER_TOPIC, 2000)
 
@@ -188,12 +201,17 @@ class WordstatCollectorTests(unittest.TestCase):
 
             write(parent_csv, [["мебель", "шкаф", "500"]])
             parent_run, _, _ = import_csv(parent_csv, db, run_id="PARENT-PENDING")
-            parent_queue = enqueue_candidates(db, "225", 20, 10, parent_run, apply=True)
+            journal = LocalQueueJournal()
+            parent_queue = self.enqueue_with_local_journal(
+                journal, db, "225", 20, 10, parent_run, apply=True,
+            )
             self.assertEqual(parent_queue["new_tasks"], 1)
 
             write(child_csv, [["шкаф", "шкаф купе купить", "300"]])
             child_run, _, _ = import_csv(child_csv, db, run_id="CHILD-BEFORE-PARENT-COLLECTED")
-            child_queue = enqueue_candidates(db, "225", 20, 10, child_run, apply=False)
+            child_queue = self.enqueue_with_local_journal(
+                journal, db, "225", 20, 10, child_run, apply=False,
+            )
             self.assertEqual(child_queue["new_tasks"], 0)
             self.assertEqual(child_queue["candidate_rows"], 0)
             self.assertGreaterEqual(child_queue["skipped"], 1)
@@ -225,17 +243,24 @@ class WordstatCollectorTests(unittest.TestCase):
                 ["мебель", "мебель", "900"],
             ])
             run1, _, _ = import_csv(first_csv, db, run_id="EXPANSION-ROOT-1")
-            preview = enqueue_candidates(db, "225", 50, 1, run1, apply=False)
+            journal = LocalQueueJournal()
+            preview = self.enqueue_with_local_journal(
+                journal, db, "225", 50, 1, run1, apply=False,
+            )
             self.assertEqual(preview["new_tasks"], 1)
             self.assertEqual(preview["mode"], "dry_run")
 
-            applied = enqueue_candidates(db, "225", 50, 1, run1, apply=True)
+            applied = self.enqueue_with_local_journal(
+                journal, db, "225", 50, 1, run1, apply=True,
+            )
             self.assertEqual(applied["new_tasks"], 1)
             self.assertEqual(applied["lineage_links"], 1)
 
             write(second_csv, [["кухня", "шкаф", "700"]])
             run2, _, _ = import_csv(second_csv, db, run_id="EXPANSION-ROOT-2")
-            second = enqueue_candidates(db, "225", 50, 1, run2, apply=True)
+            second = self.enqueue_with_local_journal(
+                journal, db, "225", 50, 1, run2, apply=True,
+            )
             self.assertEqual(second["new_tasks"], 0)
             self.assertEqual(second["lineage_links"], 1)
 
