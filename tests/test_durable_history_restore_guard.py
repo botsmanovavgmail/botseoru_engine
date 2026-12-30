@@ -175,16 +175,23 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
     def test_batch_task_outcome_cannot_regress_behind_queue_journal(
         self, read_events, verify_chain, verify_anchor, read_ledger
     ):
-        read_events.return_value = [{
-            "sequence": 1, "event_hash": "a" * 64,
-            "event_type": "task_outcome_recorded", "recorded_at": "t1",
-            "payload": {"batch_run_id": "batch-a", "task_id": "task-a",
-                        "outcome": "failed", "task_run_id": None, "error": None,
-                        "update_task_status": False},
-        }]
+        read_events.return_value = [
+            {
+                "sequence": 1, "event_hash": "a" * 64,
+                "event_type": "batch_created", "recorded_at": "t0",
+                "payload": {"batch_run_id": "batch-a", "task_ids": ["task-a"]},
+            },
+            {
+                "sequence": 2, "event_hash": "b" * 64,
+                "event_type": "task_outcome_recorded", "recorded_at": "t1",
+                "payload": {"batch_run_id": "batch-a", "task_id": "task-a",
+                            "outcome": "failed", "task_run_id": None, "error": None,
+                            "update_task_status": False},
+            },
+        ]
         with tempfile.TemporaryDirectory() as directory:
             database = self.make_db(
-                Path(directory) / "registry.sqlite", cursor=(1, "a" * 64)
+                Path(directory) / "registry.sqlite", cursor=(2, "b" * 64)
             )
             with sqlite3.connect(database) as connection:
                 connection.execute(
