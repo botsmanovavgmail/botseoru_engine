@@ -179,7 +179,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
             {
                 "sequence": 1, "event_hash": "a" * 64,
                 "event_type": "batch_created", "recorded_at": "t0",
-                "payload": {"batch_run_id": "batch-a", "task_ids": ["task-a"]},
+                "payload": {"batch_run_id": "batch-a", "region_id": "225", "task_ids": ["task-a"]},
             },
             {
                 "sequence": 2, "event_hash": "b" * 64,
@@ -218,7 +218,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
             {
                 "sequence": 1, "event_hash": "a" * 64,
                 "event_type": "batch_created", "recorded_at": "t0",
-                "payload": {"batch_run_id": "batch-a", "task_ids": ["task-a", "task-b"]},
+                "payload": {"batch_run_id": "batch-a", "region_id": "225", "task_ids": ["task-a", "task-b"]},
             },
             {
                 "sequence": 2, "event_hash": "b" * 64,
