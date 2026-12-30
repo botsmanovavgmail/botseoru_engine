@@ -67,8 +67,12 @@ class FakeGh:
                 payload = {"ref": f"refs/tags/{tag}", "object": self.tag_objects[tag]}
                 return subprocess.CompletedProcess(args, 0, json.dumps(payload), "")
             tags = [
-                {"ref": f"refs/tags/{tag}"}
+                {
+                    "ref": f"refs/tags/{tag}",
+                    "object": self.tag_objects[tag],
+                }
                 for tag in self.releases
+                if tag in self.tag_objects
             ]
             return subprocess.CompletedProcess(args, 0, json.dumps([tags]), "")
         if command == "release" and args[2] == "list":
