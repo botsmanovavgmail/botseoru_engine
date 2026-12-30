@@ -30,7 +30,7 @@ class PerTaskImporterIdempotencyTests(unittest.TestCase):
     def test_same_task_run_id_imports_once(self):
         run_id = task_collection_run_id("EXP-42")
         first = import_csv(self.csv_path, self.db, "225", run_id, durable_task=True)
-        second = import_csv(self.csv_path, self.db, "225", run_id)
+        second = import_csv(self.csv_path, self.db, "225", run_id, durable_task=True)
 
         self.assertEqual(first, (run_id, 1, 0))
         self.assertEqual(second, (run_id, 0, 0))
@@ -62,7 +62,7 @@ class PerTaskImporterIdempotencyTests(unittest.TestCase):
             ])
         run_id = task_collection_run_id("EXP-EMPTY")
         first = import_csv(empty_csv, self.db, "225", run_id, allow_empty=True, durable_task=True)
-        second = import_csv(empty_csv, self.db, "225", run_id, allow_empty=True)
+        second = import_csv(empty_csv, self.db, "225", run_id, allow_empty=True, durable_task=True)
         self.assertEqual(first, (run_id, 0, 0))
         self.assertEqual(second, (run_id, 0, 0))
 
