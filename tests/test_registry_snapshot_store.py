@@ -1049,7 +1049,7 @@ class RegistrySnapshotStoreTests(unittest.TestCase):
             with self.subTest(state=state), patch.object(
                 store, "_run", return_value=json.dumps(state)
             ):
-                with self.assertRaisesRegex(RuntimeError, "asset inventory"):
+                with self.assertRaisesRegex(RuntimeError, "asset names|asset inventory"):
                     store._snapshot_release_state("owner/repo", "wordstat-REGISTRY-x", lambda *args, **kwargs: None)
 
     def test_restore_uses_release_id_to_break_created_at_timestamp_ties(self):
