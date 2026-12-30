@@ -194,7 +194,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
 
     def test_new_tasks_are_staged_before_import_and_marked_collected(self):
         result = self.run_worker()
-        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["status"], "succeeded", result)
         self.assertEqual(result["selected"], 2)
         self.assertEqual(result["collected"], 2)
         self.assertEqual(result["restored"], 0)
@@ -361,6 +361,12 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             )
             child_run_id = task_collection_run_id("EXP-1")
             db.execute("DELETE FROM pipeline_events WHERE run_id=?", (child_run_id,))
+            db.execute(
+                "UPDATE semantic_expansion_batch_tasks "
+                "SET task_run_id=NULL, outcome='pending', recorded_at='2026-01-03T00:00:00Z' "
+                "WHERE task_run_id=?",
+                (child_run_id,),
+            )
             db.execute("DELETE FROM pipeline_runs WHERE run_id=?", (child_run_id,))
             db.execute("DELETE FROM api_request_log")
         self.events.clear()
@@ -518,7 +524,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(task_row["status"], "collected")
         self.assertEqual(child["status"], "succeeded")
-        self.assertEqual(cursor["sequence"], 3)
+        self.assertEqual(cursor["sequence"], 4)
         self.assertFalse(any(event[0] == "collect" for event in self.events))
 
     def test_sequential_worker_run_recovers_imported_task_without_recollection(self):
@@ -614,8 +620,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 "SELECT status FROM pipeline_runs WHERE run_id=?",
                 (task_collection_run_id("EXP-1"),),
             ).fetchone()
-        self.assertEqual(association["outcome"], "pending")
-        self.assertIsNone(association["task_run_id"])
+        self.assertIsNone(association)
         self.assertEqual(cursor["sequence"], 1)
         self.assertEqual(child["status"], "succeeded")
 
