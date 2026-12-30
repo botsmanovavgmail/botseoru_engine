@@ -64,7 +64,7 @@ class TaskResultStoreTests(unittest.TestCase):
     def test_concurrent_first_intent_publishers_cannot_both_claim_task(self):
         nested = {"started": False}
 
-        def interleaved_runner(args, check, capture_output, text):
+        def interleaved_runner(args, check, capture_output, text=True):
             if (not nested["started"] and args[1:3] == ["release", "view"]
                     and args[3] == self.intent_tag):
                 nested["started"] = True
@@ -120,7 +120,7 @@ class TaskResultStoreTests(unittest.TestCase):
         self.start_v2()
         crashed = {"done": False}
 
-        def crash_after_first_asset(args, check, capture_output, text):
+        def crash_after_first_asset(args, check, capture_output, text=True):
             result = self.gh(args, check, capture_output, text)
             if args[1:3] == ["release", "upload"] and args[3] == self.result_tag and not crashed["done"]:
                 crashed["done"] = True
@@ -191,7 +191,7 @@ class TaskResultStoreTests(unittest.TestCase):
         )
         payload["event_hash"] = "f" * 64
         self.gh.releases[self.intent_tag][checkpoint] = (
-            json.dumps(payload, sort_keys=True) + "\\n"
+            json.dumps(payload, sort_keys=True) + "\n"
         ).encode("utf-8")
 
         with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
@@ -203,7 +203,7 @@ class TaskResultStoreTests(unittest.TestCase):
         self.start_v2()
         crashed = {"done": False}
 
-        def crash_after_first_asset(args, check, capture_output, text):
+        def crash_after_first_asset(args, check, capture_output, text=True):
             result = self.gh(args, check, capture_output, text)
             if (args[1:3] == ["release", "upload"]
                     and args[3] == self.result_tag
@@ -250,7 +250,7 @@ class TaskResultStoreTests(unittest.TestCase):
     def test_partial_intent_marker_blocks_automatic_takeover(self):
         crashed = {"done": False}
 
-        def crash_after_first_asset(args, check, capture_output, text):
+        def crash_after_first_asset(args, check, capture_output, text=True):
             result = self.gh(args, check, capture_output, text)
             if args[1:3] == ["release", "upload"] and args[3] == self.intent_tag and not crashed["done"]:
                 crashed["done"] = True
@@ -332,7 +332,7 @@ class TaskResultStoreTests(unittest.TestCase):
         from scripts.storage.task_request_anchor_store import _anchor_tag
         anchor_tag = _anchor_tag("EXP-42")
 
-        def crash_before_anchor_upload(args, check, capture_output, text):
+        def crash_before_anchor_upload(args, check, capture_output, text=True):
             if args[1:3] == ["release", "upload"] and args[3] == anchor_tag:
                 raise RuntimeError("synthetic crash before anchor publication")
             return self.gh(args, check, capture_output, text)
@@ -359,7 +359,7 @@ class TaskResultStoreTests(unittest.TestCase):
         self.start_v2()
         interrupted = {"done": False}
 
-        def crash_before_checkpoint_upload(args, check, capture_output, text):
+        def crash_before_checkpoint_upload(args, check, capture_output, text=True):
             if (
                 args[1:3] == ["release", "upload"]
                 and __import__("pathlib").Path(args[4]).name
@@ -499,7 +499,7 @@ class TaskResultStoreTests(unittest.TestCase):
         self.start_v2()
         stage_v2_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
         self.gh.releases[self.result_tag]["unrelated.bin"] = b"unexpected"
-        with self.assertRaisesRegex(RuntimeError, "asset inventory"):
+        with self.assertRaisesRegex(RuntimeError, "unexpected partition asset set"):
             stage_v2_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
 
     def test_invalid_task_id_rejected(self):
