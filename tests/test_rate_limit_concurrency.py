@@ -35,8 +35,8 @@ class RateLimitConcurrencyTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 results = list(pool.map(lambda _: reserve(), range(2)))
 
-            successes = [value for value in results if not isinstance(value, str)]
-            failures = [value for value in results if isinstance(value, str)]
+            successes = [value for value in results if isinstance(value, str) and "safety budget reached" not in value]
+            failures = [value for value in results if isinstance(value, str) and "safety budget reached" in value]
             self.assertEqual(len(successes), 1, results)
             self.assertEqual(len(failures), 1)
             self.assertIn("safety budget reached", failures[0])
