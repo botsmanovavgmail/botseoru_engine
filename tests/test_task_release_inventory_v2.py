@@ -7,6 +7,7 @@ from scripts.storage.task_release_namespace import (
     resolve_task_namespace_from_inventory,
     task_id_digest,
     v2_intent_run_id,
+    v2_result_run_id,
 )
 
 
@@ -62,6 +63,20 @@ class V2TaskNamespaceResolutionTests(unittest.TestCase):
         report = self.pending_v2_report("OTHER-1")
         result = resolve_task_namespace_from_inventory("EXP-42", report)
         self.assertEqual(result["status"], "absent_from_complete_inventory")
+
+    def test_completed_v2_task_resolves_while_another_v2_attempt_is_pending(self):
+        report = self.pending_v2_report("OTHER-1")
+        report["legacy_and_v2_tasks"].append({
+            "namespace": "v2",
+            "task_id": None,
+            "task_id_sha256": task_id_digest("EXP-42"),
+            "intent_tags": [f"wordstat-{v2_intent_run_id('EXP-42')}"],
+            "result_tags": [f"wordstat-{v2_result_run_id('EXP-42')}"],
+            "status": "v2_pair_requires_payload_validation",
+        })
+        result = resolve_task_namespace_from_inventory("EXP-42", report)
+        self.assertEqual(result["status"], "v2_payload_validation_required")
+        self.assertEqual(result["result_tags"], [f"wordstat-{v2_result_run_id('EXP-42')}"])
 
     def test_legacy_ambiguity_is_never_overridden_by_pending_v2_rule(self):
         report = self.pending_v2_report()
