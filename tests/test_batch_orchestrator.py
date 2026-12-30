@@ -227,6 +227,8 @@ class BatchOrchestratorTests(unittest.TestCase):
         self.assertEqual(child["status"], "succeeded")
         self.assertEqual(batch_task_rows(self.db, "BATCH-CATALOG")[0]["outcome"], "pending")
 
+        from scripts.storage.task_run_catalog import reconcile_pending_batch_links
+        reconcile_pending_batch_links(self.db, repo="Metallianoru/scripts")
         recovered = self.run_batch("BATCH-RECOVER", tasks=[self.tasks[0]])
         self.assertEqual(recovered["status"], "succeeded")
         self.assertEqual(recovered["counts"], {"restored": 1})
