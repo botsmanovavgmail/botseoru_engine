@@ -8,6 +8,7 @@ from pathlib import Path
 
 from scripts.storage.task_result_store import (
     mark_task_attempt_started,
+    mark_v2_task_attempt_started,
     record_task_request_event,
     restore_task_request_events,
     restore_task_result,
@@ -478,6 +479,30 @@ class TaskResultStoreTests(unittest.TestCase):
             )
         self.assertNotIn(
             "wordstat-TASK-INTENT-INTENT-EXP-42", self.gh.releases
+        )
+
+    def test_v2_intent_publisher_uses_collision_free_tag_and_schema_v4(self):
+        provenance = {
+            "region_id": "225",
+            "collected_at": "2026-12-30T12:00:00+00:00",
+            "source_file": "wordstat-task-EXP-42.csv",
+        }
+        result = mark_v2_task_attempt_started(
+            "Metallianoru/scripts", "EXP-42", self.gh,
+            provenance=provenance,
+        )
+        self.assertEqual(result["namespace"], "v2")
+        tag = "wordstat-" + result["intent_run_id"]
+        marker = json.loads(
+            self.gh.releases[tag]["wordstat-task-EXP-42.intent.json"]
+        )
+        self.assertEqual(marker["schema_version"], 4)
+        self.assertEqual(marker["namespace_version"], 2)
+        self.assertEqual(marker["task_id"], "EXP-42")
+        self.assertEqual(marker["provenance"], provenance)
+        self.assertEqual(
+            len([name for name in self.gh.releases[tag] if name.endswith(".json")]),
+            2,
         )
 
 if __name__ == "__main__":
