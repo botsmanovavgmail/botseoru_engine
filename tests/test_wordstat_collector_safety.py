@@ -42,7 +42,7 @@ class WordstatCollectorSafetyTests(unittest.TestCase):
                 with connect(kwargs["db_path"]) as db:
                     db.execute(
                         "INSERT INTO api_request_log(request_id,service,requested_at) VALUES (?,?,?)",
-                        ("request-1", kwargs["service"], 1700000000.0),
+                        ("request-1", kwargs.get("service", "yandex_wordstat"), 1700000000.0),
                     )
                 return "request-1"
 
