@@ -1785,10 +1785,17 @@ def restore_task_request_events(repo: str, task_id: str, runner=None) -> list[di
     resolution = resolve_task_namespace_from_inventory(task_id, inventory)
     status = resolution.get("status")
     if status == "v2_payload_validation_required":
-        inspected = inspect_v2_task_recovery(repo, task_id, runner=command_runner)
-        if inspected.get("status") != "verified_result_restorable":
+        # Request history is needed even when a paid attempt has not yet
+        # produced a CSV. Read it only after its complete event/checkpoint
+        # chain matches the independent anchors; never repair or authorize HTTP
+        # from this restore path.
+        ledger_anchor = _inspect_v2_ledger_anchor_binding(
+            repo, task_id, command_runner,
+        )
+        if ledger_anchor.get("status") != "matched":
             raise RuntimeError(
-                f"V2 task request history is not safely restorable: {inspected.get('status')}"
+                f"V2 task request history is not safely restorable: "
+                f"{ledger_anchor.get('status')}"
             )
         events = _read_verified_v2_ledger_raw(repo, task_id, command_runner)
         return sorted(events, key=lambda event: (event["requested_at"], event["request_id"]))
@@ -1813,6 +1820,11 @@ def restore_task_result(
     resolution = resolve_task_namespace_from_inventory(task_id, inventory)
     namespace_status = resolution.get("status")
     if namespace_status == "v2_payload_validation_required":
+        if resolution.get("result_tags") == []:
+            raise TaskAttemptInProgressError(
+                f"task {task_id} has a V2 paid-attempt intent but no durable result; "
+                "automatic recollection is blocked"
+            )
         return restore_v2_task_result(
             repo, task_id, destination_dir, runner=command_runner
         )
