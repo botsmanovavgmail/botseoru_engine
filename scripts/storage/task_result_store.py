@@ -729,6 +729,7 @@ def _read_verified_ledger(
         if len(names) > 1000:
             raise RuntimeError(f"task request ledger Release exceeds the 1,000 asset limit for task {task_id}")
         intent_name = f"wordstat-task-{task_id}.intent.json"
+        intent_manifest_name = f"{intent_name}.manifest.json"
         event_names = {name for name in names if name.startswith("request-") and name.endswith(".json")}
         checkpoint_names = {name for name in names if name.startswith("ledger-checkpoint-") and name.endswith(".json")}
         if event_names and not checkpoint_names and any(
@@ -736,7 +737,7 @@ def _read_verified_ledger(
             for name in event_names
         ):
             raise RuntimeError(f"Uncheckpointed legacy API request events for task {task_id}")
-        if names != ({intent_name} | event_names | checkpoint_names):
+        if names != ({intent_name, intent_manifest_name} | event_names | checkpoint_names):
             raise RuntimeError(f"unexpected asset in task request ledger Release for task {task_id}")
         events = {}
         checkpoints = {}
