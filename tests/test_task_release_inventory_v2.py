@@ -58,10 +58,10 @@ class V2TaskNamespaceResolutionTests(unittest.TestCase):
         )
         self.assertEqual(result["result_tags"], [])
 
-    def test_unrelated_pending_task_keeps_inventory_blocked(self):
+    def test_unrelated_pending_v2_task_does_not_block_independent_task(self):
         report = self.pending_v2_report("OTHER-1")
         result = resolve_task_namespace_from_inventory("EXP-42", report)
-        self.assertEqual(result["status"], "blocked_inventory")
+        self.assertEqual(result["status"], "absent_from_complete_inventory")
 
     def test_legacy_ambiguity_is_never_overridden_by_pending_v2_rule(self):
         report = self.pending_v2_report()
