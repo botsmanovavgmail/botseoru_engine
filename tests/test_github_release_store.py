@@ -37,7 +37,19 @@ class FakeGh:
                         "created_at": self.release_created_at[tag],
                         "draft": self.release_drafts[tag],
                         "prerelease": False,
-                        "assets": [{"name": name, "state": "uploaded"} for name in self.releases[tag]],
+                        "assets": [
+                            {
+                                "id": self.release_ids[tag] * 100000 + index + 1,
+                                "name": name,
+                                "size": len(payload),
+                                "state": "uploaded",
+                                "digest": "sha256:" + hashlib.sha256(payload).hexdigest(),
+                                "updated_at": self.release_created_at[tag],
+                            }
+                            for index, (name, payload) in enumerate(
+                                sorted(self.releases[tag].items())
+                            )
+                        ],
                     }
                     for tag in self.releases
                 ]
