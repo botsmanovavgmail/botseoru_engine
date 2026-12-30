@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 import requests
 
+from common.database import initialize_database
+
 from scripts.collectors import wordstat_collector
 
 
@@ -29,6 +31,8 @@ class WordstatCollectorSafetyTests(unittest.TestCase):
     def test_ambiguous_timeout_is_not_retried(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "result.csv"
+            database = Path(directory) / "registry.sqlite"
+            initialize_database(database)
             session = _TimeoutSession()
             reserved = []
             markers = []
@@ -45,7 +49,7 @@ class WordstatCollectorSafetyTests(unittest.TestCase):
                         "225",
                         100,
                         output,
-                        Path(directory) / "registry.sqlite",
+                        database,
                         before_request=lambda: markers.append("intent"),
                         on_request_reserved=lambda request_id, requested_at: markers.append("ledger"),
                     )
