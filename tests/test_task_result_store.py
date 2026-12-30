@@ -380,7 +380,7 @@ class TaskResultStoreTests(unittest.TestCase):
         self.assertIn("request-event-00000001.json", assets)
         self.assertNotIn("ledger-checkpoint-00000001.json", assets)
 
-        with self.assertRaisesRegex(RuntimeError, "Missing API request event or checkpoint"):
+        with self.assertRaisesRegex(RuntimeError, "Missing final API request checkpoint"):
             restore_task_request_events(
                 "Metallianoru/scripts", "EXP-42", runner=self.gh
             )
