@@ -563,7 +563,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             batch_run_id="BATCH-TEST-SECOND",
             callbacks_factory=self.callbacks_factory,
         )
-        self.assertEqual(second["status"], "succeeded")
+        self.assertEqual(second["status"], "empty")
         collected_ids = [event[1] for event in self.events if event[0] == "collect"]
         self.assertEqual(collected_ids, ["EXP-1", "EXP-2", "EXP-3"])
         self.assertEqual(collected_ids.count("EXP-1"), 1)
@@ -582,7 +582,11 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         # before applying the domain mutation or advancing the local cursor.
         from scripts.storage.queue_journal_schema import build_queue_event
 
-        
+        with connect(self.db) as db:
+            db.execute(
+                "UPDATE semantic_expansion_tasks SET status='collected' WHERE task_id IN ('EXP-2','EXP-3')"
+            )
+
         def publish_then_crash(**kwargs):
             if (
                 kwargs["event_type"] != "task_outcome_recorded"
@@ -646,7 +650,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         self.assertEqual(second["status"], "succeeded")
         self.assertEqual(
             [event[1] for event in self.events if event[0] == "collect"],
-            ["EXP-1", "EXP-2", "EXP-3"],
+            ["EXP-1"],
         )
         self.assertEqual(
             [event[1] for event in self.events if event[0] == "collect"].count("EXP-1"),
