@@ -500,7 +500,6 @@ def stage_v2_task_result(
     source = Path(result_file)
     if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
         raise ValueError("task result must be a non-empty existing regular file")
-    owner_token = _require_task_owner_token(repo, task_id, owner_token, "result staging")
     from scripts.storage.task_release_inventory import fetch_task_release_inventory
     from scripts.storage.task_release_namespace import (
         resolve_task_namespace_from_inventory, v2_intent_run_id, v2_result_run_id,
@@ -514,6 +513,8 @@ def stage_v2_task_result(
     result_run_id = v2_result_run_id(task_id)
     intent_tag = f"wordstat-{intent_run_id}"
     result_tag = f"wordstat-{result_run_id}"
+    if resolution.get("status") == "absent_from_complete_inventory":
+        raise RuntimeError("task result cannot be staged before its paid-attempt marker")
     if (
         resolution.get("status") != "v2_payload_validation_required"
         or resolution.get("intent_tags") != [intent_tag]
@@ -534,6 +535,9 @@ def stage_v2_task_result(
             ),
         )
         intent_payload = json.loads(marker.read_text(encoding="utf-8"))
+    owner_token = _require_task_owner_token(
+        repo, task_id, owner_token, "result staging",
+    )
     if intent_payload.get("owner_token") != owner_token:
         raise RuntimeError(f"V2 task intent owner token mismatch for {task_id}; refusing result staging")
     provenance = intent_payload["provenance"]
@@ -1576,7 +1580,6 @@ def record_v2_task_request_event(
         raise ValueError("service must be a non-empty string")
     if isinstance(requested_at, bool) or not isinstance(requested_at, (int, float)) or not math.isfinite(float(requested_at)):
         raise ValueError("requested_at must be a finite number")
-    owner_token = _require_task_owner_token(repo, task_id, owner_token, "request reservation")
     from scripts.storage.task_release_inventory import fetch_task_release_inventory
     from scripts.storage.task_release_namespace import (
         resolve_task_namespace_from_inventory, v2_intent_run_id,
@@ -1587,6 +1590,8 @@ def record_v2_task_request_event(
     tag = f"wordstat-{run_id}"
     inventory = fetch_task_release_inventory(repo, runner=command_runner)
     resolution = resolve_task_namespace_from_inventory(task_id, inventory)
+    if resolution.get("status") == "absent_from_complete_inventory":
+        raise RuntimeError("cannot record a V2 API request before the task intent marker")
     if (
         resolution.get("status") != "v2_payload_validation_required"
         or resolution.get("intent_tags") != [tag]
@@ -1607,6 +1612,9 @@ def record_v2_task_request_event(
             ),
         )
         intent_payload = json.loads(marker.read_text(encoding="utf-8"))
+    owner_token = _require_task_owner_token(
+        repo, task_id, owner_token, "request reservation",
+    )
     if intent_payload.get("owner_token") != owner_token:
         raise RuntimeError(f"V2 task intent owner token mismatch for {task_id}; refusing request reservation")
 
@@ -1798,7 +1806,15 @@ def restore_task_request_events(repo: str, task_id: str, runner=None) -> list[di
                 f"V2 task request history is not safely restorable: "
                 f"{ledger_anchor.get('status')}"
             )
-        events = _read_verified_v2_ledger_raw(repo, task_id, command_runner)
+        raw_events = _read_verified_v2_ledger_raw(repo, task_id, command_runner)
+        events = [
+            {
+                "request_id": event["request_id"],
+                "service": event["service"],
+                "requested_at": float(event["requested_at"]),
+            }
+            for event in raw_events
+        ]
         return sorted(events, key=lambda event: (event["requested_at"], event["request_id"]))
     if status not in {"legacy_payload_validation_required", "absent_from_complete_inventory"}:
         raise RuntimeError(
