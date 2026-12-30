@@ -356,11 +356,11 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         first = self.run_real_worker()
         self.assertEqual(first["status"], "succeeded", first)
         with connect(self.db) as db:
+            db.execute("PRAGMA foreign_keys=OFF")
             db.execute(
                 "UPDATE semantic_expansion_tasks SET status='pending' WHERE task_id='EXP-1'"
             )
             child_run_id = task_collection_run_id("EXP-1")
-            db.execute("PRAGMA foreign_keys=OFF")
             db.execute("DELETE FROM pipeline_events WHERE run_id=?", (child_run_id,))
             db.execute("DELETE FROM pipeline_runs WHERE run_id=?", (child_run_id,))
             db.execute("PRAGMA foreign_keys=ON")
