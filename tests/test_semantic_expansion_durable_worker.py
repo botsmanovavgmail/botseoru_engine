@@ -184,7 +184,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 callbacks_factory=self.callbacks_factory,
             )
 
-        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["status"], "succeeded", result)
         self.assertEqual(result["selected"], 1)
         self.assertEqual(
             [event[1] for event in self.events if event[0] == "collect"],
@@ -351,7 +351,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
 
     def test_real_adapter_rehydrates_rate_limiter_after_registry_rollback(self):
         first = self.run_real_worker()
-        self.assertEqual(first["status"], "succeeded")
+        self.assertEqual(first["status"], "succeeded", first)
         with connect(self.db) as db:
             db.execute(
                 "UPDATE semantic_expansion_tasks SET status='pending' WHERE task_id='EXP-1'"
@@ -362,7 +362,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             db.execute("DELETE FROM api_request_log")
         self.events.clear()
         second = self.run_real_worker(batch_id="BATCH-REAL-RESTORE")
-        self.assertEqual(second["status"], "succeeded")
+        self.assertEqual(second["status"], "succeeded", second)
         self.assertEqual(second["restored"], 1)
         self.assertFalse(any(event[0] == "paid_call" for event in self.events))
         with connect(self.db) as db:
