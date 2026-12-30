@@ -260,8 +260,8 @@ class TaskRunCatalogTests(unittest.TestCase):
                     (stream_id,),
                 ).fetchone()
             self.assertEqual(parent["status"], "running")
-            self.assertEqual(cursor["sequence"], 2)
-            self.assertEqual(len(self.queue_journal.events[stream_id]), 3)
+            self.assertEqual(cursor["sequence"], 3)
+            self.assertEqual(len(self.queue_journal.events[stream_id]), 4)
 
             summary = finalize_batch_run(self.db, "BATCH-FINALIZE-RECOVER")
 
@@ -279,7 +279,7 @@ class TaskRunCatalogTests(unittest.TestCase):
                 "AND event_type='semantic_expansion_batch_finished'"
             ).fetchone()[0]
         self.assertEqual(parent["status"], "partial")
-        self.assertEqual(cursor["sequence"], 2)
+        self.assertEqual(cursor["sequence"], 4)
         self.assertEqual(finished, 1)
 
     def test_finalized_batch_rejects_late_task_transitions_and_reuse(self):
