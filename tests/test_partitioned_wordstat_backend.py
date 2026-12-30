@@ -261,9 +261,6 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
             "source_sha256": source_sha256,
         }
         (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-        upload_calls["count"] += 1
-        if upload_calls["count"] == 1:
-            raise RuntimeError("simulated crash after remote asset publication")
         return manifest
 
     def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
@@ -490,6 +487,9 @@ def test_concrete_callbacks_retry_after_catalog_registration_before_finalize(tmp
             "source_sha256": source_sha256,
         }
         (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        upload_calls["count"] += 1
+        if upload_calls["count"] == 1:
+            raise RuntimeError("simulated crash after remote asset publication")
         return manifest
 
     def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
