@@ -583,7 +583,12 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         # before applying the domain mutation or advancing the local cursor.
         from scripts.storage.queue_journal_schema import build_queue_event
 
+        from scripts.storage import queue_journal_service
+        original_append = queue_journal_service.append_and_replay_queue_event
+
         def publish_then_crash(**kwargs):
+            if kwargs["event_type"] != "task_outcome_recorded":
+                return original_append(**kwargs)
             stream = self.queue_journal.events.setdefault(kwargs["stream_id"], [])
             event = build_queue_event(
                 stream_id=kwargs["stream_id"],
@@ -606,7 +611,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 self.run_worker(max_tasks=1)
 
         stream_id = "semantic-expansion-region-225"
-        self.assertEqual(len(self.queue_journal.events[stream_id]), 2)
+        self.assertEqual(len(self.queue_journal.events[stream_id]), 3)
         with connect(self.db) as db:
             association = db.execute(
                 "SELECT outcome, task_run_id FROM semantic_expansion_batch_tasks "
@@ -621,7 +626,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 (task_collection_run_id("EXP-1"),),
             ).fetchone()
         self.assertIsNone(association)
-        self.assertEqual(cursor["sequence"], 1)
+        self.assertEqual(cursor["sequence"], 2)
         self.assertEqual(child["status"], "succeeded")
 
         # A fresh worker sees the already-published event, replays it, and
