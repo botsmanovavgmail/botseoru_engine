@@ -187,7 +187,10 @@ def resolve_task_namespace_from_inventory(task_id: str, report: dict) -> dict:
             (
                 len(matching_v2) == 1
                 and matching_v2[0].get("task_id_sha256") == digest
-                and matching_v2[0].get("status") == "v2_ambiguous_paid_attempt_no_result"
+                and matching_v2[0].get("status") in {
+                    "v2_ambiguous_paid_attempt_no_result",
+                    "v2_pair_requires_payload_validation",
+                }
             )
             or (not matching_v2 and not matching_legacy)
         )
