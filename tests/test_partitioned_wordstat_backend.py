@@ -318,7 +318,7 @@ def test_concrete_callbacks_retry_after_remote_upload_was_published(tmp_path, mo
     remote_root = tmp_path / "fake-remote"
     upload_calls = {"count": 0}
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
@@ -458,7 +458,7 @@ def test_concrete_callbacks_retry_after_catalog_registration_before_finalize(tmp
     db = tmp_path / "registry.sqlite"
     remote_root = tmp_path / "fake-remote"
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
@@ -515,7 +515,7 @@ def test_concrete_callbacks_accept_valid_zero_observation_result(tmp_path, monke
     db = tmp_path / "registry.sqlite"
     remote_root = tmp_path / "fake-remote"
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
@@ -716,7 +716,7 @@ def test_snapshot_rollback_adopts_published_partition_without_rewriting_bytes(tm
     def fake_exists(repo, run_id, runner=None):
         return (remote_root / run_id).is_dir()
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
