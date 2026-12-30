@@ -586,7 +586,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         def publish_then_crash(**kwargs):
             if (
                 kwargs["event_type"] != "task_outcome_recorded"
-                or kwargs.get("payload", {}).get("outcome") != "succeeded"
+                or kwargs.get("payload", {}).get("outcome") not in {"collected", "restored"}
             ):
                 return self.queue_journal.append(**kwargs)
             stream = self.queue_journal.events.setdefault(kwargs["stream_id"], [])
@@ -601,13 +601,13 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 previous_event_hash=stream[-1]["event_hash"] if stream else "0" * 64,
             )
             stream.append(event)
-            raise RuntimeError("simulated crash after durable publication")
+            raise SystemExit("simulated process crash after durable publication")
 
         with patch(
             "scripts.storage.queue_journal_service.append_and_replay_queue_event",
             side_effect=publish_then_crash,
         ):
-            with self.assertRaisesRegex(RuntimeError, "after durable publication"):
+            with self.assertRaisesRegex(SystemExit, "after durable publication"):
                 self.run_worker(max_tasks=1)
 
         stream_id = "semantic-expansion-region-225"
