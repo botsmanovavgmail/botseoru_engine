@@ -8,7 +8,8 @@ from common.database import connect
 from scripts.collectors.durable_wordstat_collection_worker import process_wordstat_collection
 from scripts.storage.task_errors import TaskInfrastructureError
 from scripts.storage.task_recovery import task_collection_run_id
-from scripts.storage.task_result_store import mark_task_attempt_started
+from scripts.storage.task_result_store import mark_v2_task_attempt_started
+from scripts.storage.task_release_namespace import v2_intent_run_id
 from tests.test_github_release_store import FakeGh
 
 CSV = (
@@ -68,8 +69,8 @@ class DurableWordstatCollectionWorkerTests(unittest.TestCase):
         self.assertEqual(result["status"], "succeeded")
         self.assertEqual(result["source"], "collected_and_staged")
         self.assertEqual(result["run_id"], task_collection_run_id("WORDSTAT-RUN-1"))
-        self.assertIn("wordstat-TASK-INTENT-WORDSTAT-RUN-1", self.gh.releases)
-        self.assertIn("wordstat-TASK-WORDSTAT-RUN-1", self.gh.releases)
+        self.assertIn("wordstat-" + v2_intent_run_id("WORDSTAT-RUN-1"), self.gh.releases)
+        self.assertIn("wordstat-TASK-V2-RESULT-" + __import__("hashlib").sha256(b"WORDSTAT-RUN-1").hexdigest(), self.gh.releases)
         self.assertEqual(self.calls[0][0], "collect")
         self.assertEqual(self.calls[1], ("import", result["run_id"], True, True))
 
@@ -94,7 +95,14 @@ class DurableWordstatCollectionWorkerTests(unittest.TestCase):
         )
 
     def test_intent_without_result_stops_without_recollecting(self):
-        mark_task_attempt_started("owner/repo", "WORDSTAT-RUN-1", self.gh)
+        mark_v2_task_attempt_started(
+            "owner/repo", "WORDSTAT-RUN-1", self.gh,
+            provenance={
+                "region_id": "225",
+                "collected_at": "2026-12-30T12:00:00+00:00",
+                "source_file": "wordstat-task-WORDSTAT-RUN-1.csv",
+            },
+        )
         with self.assertRaises(TaskInfrastructureError):
             self.run_worker()
         self.assertEqual(self.calls, [])
@@ -116,7 +124,7 @@ class DurableWordstatCollectionWorkerTests(unittest.TestCase):
             raise RuntimeError("safety budget reached before HTTP request")
         with self.assertRaises(TaskInfrastructureError):
             self.run_worker(collector=preflight_failure, task_id="WORDSTAT-PREFLIGHT")
-        self.assertNotIn("wordstat-TASK-INTENT-WORDSTAT-PREFLIGHT", self.gh.releases)
+        self.assertNotIn("wordstat-" + v2_intent_run_id("WORDSTAT-PREFLIGHT"), self.gh.releases)
 
 
     def test_partitioned_import_mode_publishes_partition_instead_of_legacy_importer(self):
