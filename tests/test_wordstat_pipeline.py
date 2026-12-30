@@ -161,6 +161,22 @@ class WordstatImporterTests(unittest.TestCase):
 
 
 class WordstatCollectorTests(unittest.TestCase):
+    def register_source_partition(self, db, run_id):
+        from scripts.storage.observation_catalog import register_partition
+        rows = db.execute(
+            "SELECT observation_id, keyword_id, region_id FROM keyword_observations "
+            "WHERE run_id=? ORDER BY observation_id",
+            (run_id,),
+        ).fetchall()
+        register_partition(
+            db, partition_id=f"partition-{run_id}", run_id=run_id,
+            file_name=f"{run_id}.sqlite", schema_version=1,
+            row_count=len(rows), sha256="c" * 64,
+            storage_locator=f"github-release://{run_id}",
+            verified_at="2026-01-01T00:00:00Z",
+            observation_records=[tuple(row) for row in rows],
+        )
+
     def enqueue_with_local_journal(self, journal, db, *args, **kwargs):
         with (
             patch(
@@ -201,6 +217,7 @@ class WordstatCollectorTests(unittest.TestCase):
 
             write(parent_csv, [["мебель", "шкаф", "500"]])
             parent_run, _, _ = import_csv(parent_csv, db, run_id="PARENT-PENDING")
+            self.register_source_partition(db, parent_run)
             journal = LocalQueueJournal()
             parent_queue = self.enqueue_with_local_journal(
                 journal, db, "225", 20, 10, parent_run, apply=True,
@@ -243,6 +260,7 @@ class WordstatCollectorTests(unittest.TestCase):
                 ["мебель", "мебель", "900"],
             ])
             run1, _, _ = import_csv(first_csv, db, run_id="EXPANSION-ROOT-1")
+            self.register_source_partition(db, run1)
             journal = LocalQueueJournal()
             preview = self.enqueue_with_local_journal(
                 journal, db, "225", 50, 1, run1, apply=False,
@@ -258,6 +276,7 @@ class WordstatCollectorTests(unittest.TestCase):
 
             write(second_csv, [["кухня", "шкаф", "700"]])
             run2, _, _ = import_csv(second_csv, db, run_id="EXPANSION-ROOT-2")
+            self.register_source_partition(db, run2)
             second = self.enqueue_with_local_journal(
                 journal, db, "225", 50, 1, run2, apply=True,
             )
