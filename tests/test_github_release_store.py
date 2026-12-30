@@ -25,10 +25,18 @@ class FakeGh:
         self.tag_objects: dict[str, dict[str, str]] = {}
         self._release_counter = 0
 
-    def __call__(self, args, check, capture_output, text):
+    def __call__(self, args, check, capture_output, text=True):
         command = args[1]
         if command == "api":
             endpoint = args[-1]
+            if "Accept: application/octet-stream" in args:
+                asset_id = int(endpoint.rsplit("/", 1)[1])
+                for tag, assets in self.releases.items():
+                    ordered = sorted(assets.items())
+                    for index, (name, payload) in enumerate(ordered):
+                        if self.release_ids[tag] * 100000 + index + 1 == asset_id:
+                            return subprocess.CompletedProcess(args, 0, payload, b"")
+                raise subprocess.CalledProcessError(1, args, stderr=b"asset not found")
             if "/releases?" in endpoint:
                 releases = [
                     {
