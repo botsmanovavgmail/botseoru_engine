@@ -394,8 +394,11 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             rows = db.execute(
                 "SELECT request_id,requested_at FROM api_request_log ORDER BY requested_at"
             ).fetchall()
+        # The unselected task's history is restored before collection, and
+        # the selected task's newly reserved request is then recorded as well.
         self.assertEqual([tuple(row) for row in rows], [
             ("req-EXP-3", 1700000000.0),
+            ("req-EXP-1", 1700000001.0),
         ])
         paid_index = next(i for i, event in enumerate(self.events) if event[0] == "paid_call")
         self.assertEqual(paid_index, 0)
