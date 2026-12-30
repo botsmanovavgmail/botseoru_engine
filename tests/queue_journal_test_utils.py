@@ -10,9 +10,11 @@ class LocalQueueJournal:
 
     def __init__(self):
         self.events: dict[str, list[dict]] = {}
+        self.repositories: list[str] = []
 
     def append(self, *, db_path, repo, stream_id, event_id, event_type,
                payload, precondition, apply_event, runner=None, transaction_guard=None):
+        self.repositories.append(repo)
         stream = self.events.setdefault(stream_id, [])
         existing = [event for event in stream if event["event_id"] == event_id]
         if existing:
