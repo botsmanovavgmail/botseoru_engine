@@ -451,7 +451,7 @@ def mark_v2_task_attempt_started(
     with tempfile.TemporaryDirectory(prefix="wordstat-v2-intent-") as directory:
         marker = Path(directory) / marker_name
         marker.write_text(
-            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\\n",
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
         manifest = upload_partition(repo, run_id, marker, runner=command_runner)
