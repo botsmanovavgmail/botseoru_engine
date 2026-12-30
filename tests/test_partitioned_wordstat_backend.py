@@ -879,7 +879,7 @@ def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tm
 
     source = _csv(
         tmp_path / "source.csv",
-        "стол;стол металлический;1250\\n",
+        "стол;стол металлический;1250\n",
     )
     db = tmp_path / "registry.sqlite"
     monkeypatch.setattr(backend, "partition_release_exists", lambda *args, **kwargs: False)
@@ -920,7 +920,7 @@ def test_catalog_callbacks_reject_foreign_partition_identity(tmp_path, monkeypat
 
     source = _csv(
         tmp_path / "source.csv",
-        "стол;стол металлический;1250\\n",
+        "стол;стол металлический;1250\n",
     )
     db = tmp_path / "registry.sqlite"
     monkeypatch.setattr(backend, "partition_release_exists", lambda *args, **kwargs: False)
