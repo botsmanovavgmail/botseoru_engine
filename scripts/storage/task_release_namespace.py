@@ -41,12 +41,12 @@ def legacy_result_run_id(task_id: str) -> str:
 
 def v2_intent_run_id(task_id: str) -> str:
     """Return the collision-free V2 intent run ID."""
-    return f"TASK-V2-INTENT-{task_id_digest(task_id)}"
+    return f"TASKV2-INTENT-{task_id_digest(task_id)}"
 
 
 def v2_result_run_id(task_id: str) -> str:
     """Return the collision-free V2 result run ID."""
-    return f"TASK-V2-RESULT-{task_id_digest(task_id)}"
+    return f"TASKV2-RESULT-{task_id_digest(task_id)}"
 
 
 def intent_tags(task_id: str) -> dict[str, str]:
