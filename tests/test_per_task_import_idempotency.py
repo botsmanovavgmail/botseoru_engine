@@ -29,7 +29,7 @@ class PerTaskImporterIdempotencyTests(unittest.TestCase):
 
     def test_same_task_run_id_imports_once(self):
         run_id = task_collection_run_id("EXP-42")
-        first = import_csv(self.csv_path, self.db, "225", run_id)
+        first = import_csv(self.csv_path, self.db, "225", run_id, durable_task=True)
         second = import_csv(self.csv_path, self.db, "225", run_id)
 
         self.assertEqual(first, (run_id, 1, 0))
@@ -61,7 +61,7 @@ class PerTaskImporterIdempotencyTests(unittest.TestCase):
                 "Количество показов (в месяц)",
             ])
         run_id = task_collection_run_id("EXP-EMPTY")
-        first = import_csv(empty_csv, self.db, "225", run_id, allow_empty=True)
+        first = import_csv(empty_csv, self.db, "225", run_id, allow_empty=True, durable_task=True)
         second = import_csv(empty_csv, self.db, "225", run_id, allow_empty=True)
         self.assertEqual(first, (run_id, 0, 0))
         self.assertEqual(second, (run_id, 0, 0))
@@ -92,7 +92,7 @@ class PerTaskImporterIdempotencyTests(unittest.TestCase):
                 "Количество показов (в месяц)",
             ])
         with self.assertRaisesRegex(ValueError, "no valid Wordstat observations"):
-            import_csv(empty_csv, self.db, "225", task_collection_run_id("EXP-EMPTY-DEFAULT"))
+            import_csv(empty_csv, self.db, "225", task_collection_run_id("EXP-EMPTY-DEFAULT"), durable_task=True)
 
     def test_different_tasks_get_distinct_pipeline_run_ids(self):
         self.assertNotEqual(
