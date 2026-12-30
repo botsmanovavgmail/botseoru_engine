@@ -597,8 +597,6 @@ def finalize_batch_run(
         ).fetchone()
         if parent is None or parent["stage"] != "semantic_expansion_batch":
             raise ValueError("batch run does not exist")
-        if parent["status"] != "running":
-            raise ValueError("cannot finalize an already finalized batch")
         rows = [
             dict(row) for row in db.execute(
                 "SELECT task_id, task_run_id, outcome, recorded_at "
@@ -630,8 +628,21 @@ def finalize_batch_run(
     regions = {row["region_id"] for row in region_rows}
     if len(regions) != 1:
         raise ValueError("batch must contain tasks from exactly one region")
-    from scripts.storage.queue_journal_service import append_and_replay_queue_event
     stream_id = f"semantic-expansion-region-{next(iter(regions))}"
+    if parent["status"] != "running":
+        from scripts.storage.batch_terminal_verifier import inspect_batch_terminal_state
+        events = _read_queue_events(repo, stream_id)
+        verified = inspect_batch_terminal_state(
+            db_path, batch_run_id, [row["task_id"] for row in rows], events,
+            expected_outcomes={row["task_id"]: row["outcome"] for row in rows},
+        )
+        if verified.get("status") == "already_finalized_verified":
+            return {"run_id": batch_run_id, "status": status, "counts": counts, "total": total}
+        raise ValueError(
+            "cannot repeat batch finalization without verified terminal journal state: "
+            f"{verified.get('reason', verified.get('status'))}"
+        )
+    from scripts.storage.queue_journal_service import append_and_replay_queue_event
     append_and_replay_queue_event(
         db_path=db_path, repo=repo, stream_id=stream_id, event_id=event_id,
         event_type="batch_finalized", payload=payload,
@@ -648,8 +659,8 @@ def batch_task_rows(db_path: str | Path, batch_run_id: str) -> list[dict]:
         return [
             dict(row) for row in db.execute(
                 """
-                SELECT bt.batch_run_id, bt.task_id, bt.task_run_id, bt.outcome,
-                       pr.status AS task_run_status
+                SELECT bt.batch_run_id, bt.task_id, bt.task_run_id, bt.outcome, bt.recorded_at,
+                       bt.error_summary, pr.status AS task_run_status
                 FROM semantic_expansion_batch_tasks bt
                 LEFT JOIN pipeline_runs pr ON pr.run_id=bt.task_run_id
                 WHERE bt.batch_run_id=?
