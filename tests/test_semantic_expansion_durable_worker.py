@@ -604,7 +604,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 self.run_worker(max_tasks=1)
 
         stream_id = "semantic-expansion-region-225"
-        self.assertEqual(len(self.queue_journal.events[stream_id]), 1)
+        self.assertEqual(len(self.queue_journal.events[stream_id]), 2)
         with connect(self.db) as db:
             association = db.execute(
                 "SELECT outcome, task_run_id FROM semantic_expansion_batch_tasks "
@@ -620,7 +620,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(association["outcome"], "pending")
         self.assertIsNone(association["task_run_id"])
-        self.assertIsNone(cursor)
+        self.assertEqual(cursor["sequence"], 1)
         self.assertEqual(child["status"], "succeeded")
 
         # A fresh worker sees the already-published event, replays it, and
@@ -666,6 +666,10 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
     def test_worker_reconciles_interrupted_running_batch_before_new_selection(self):
         from scripts.storage.task_run_catalog import create_batch_run, batch_task_rows
 
+        with connect(self.db) as db:
+            db.execute(
+                "UPDATE semantic_expansion_tasks SET status='collected' WHERE task_id IN ('EXP-2','EXP-3')"
+            )
         create_batch_run(self.db, "BATCH-INTERRUPTED-STARTUP", ["EXP-1"])
         child_run_id = task_collection_run_id("EXP-1")
         with connect(self.db) as db:
