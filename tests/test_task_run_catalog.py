@@ -191,7 +191,7 @@ class TaskRunCatalogTests(unittest.TestCase):
         finalize_batch_run(self.db, "BATCH-FINALIZE-ONCE")
         stream_id = "semantic-expansion-region-225"
         before = len(self.queue_journal.events[stream_id])
-        with self.assertRaisesRegex(ValueError, "already finalized"):
+        with self.assertRaisesRegex(ValueError, "without verified terminal journal state"):
             finalize_batch_run(self.db, "BATCH-FINALIZE-ONCE")
         self.assertEqual(len(self.queue_journal.events[stream_id]), before)
 
@@ -325,14 +325,10 @@ class TaskRunCatalogTests(unittest.TestCase):
         self.assertEqual(summary["status"], "partial")
         self.assertEqual(summary["counts"], {"pending": 1})
 
-    def test_same_task_can_be_associated_with_later_recovery_batch(self):
+    def test_running_batch_claim_blocks_a_second_recovery_batch(self):
         create_batch_run(self.db, "BATCH-1", ["EXP-1"])
-        create_batch_run(self.db, "BATCH-2", ["EXP-1"])
-        self.create_child_run()
-        link_task_run(self.db, "BATCH-1", "EXP-1", "collected")
-        link_task_run(self.db, "BATCH-2", "EXP-1", "restored")
-        self.assertEqual(len(batch_task_rows(self.db, "BATCH-1")), 1)
-        self.assertEqual(len(batch_task_rows(self.db, "BATCH-2")), 1)
+        with self.assertRaisesRegex(ValueError, "already claimed by running batch BATCH-1"):
+            create_batch_run(self.db, "BATCH-2", ["EXP-1"])
 
     def test_cannot_link_before_child_import_or_unknown_batch(self):
         create_batch_run(self.db, "BATCH-1", ["EXP-1"])
@@ -358,9 +354,13 @@ class TaskRunCatalogTests(unittest.TestCase):
         create_batch_run(self.db, "BATCH-1", ["EXP-1"])
         with connect(self.db) as db:
             db.execute(
+                "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
+                "VALUES ('KW-2','query-2','query-2','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+            )
+            db.execute(
                 "INSERT INTO semantic_expansion_tasks(task_id,keyword_id,region_id,depth,root_keyword_id,"
                 "status,priority,source_collection_run_id,created_at,updated_at) "
-                "VALUES ('EXP-2','KW','225',1,'KW','pending',1,'SOURCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                "VALUES ('EXP-2','KW-2','225',1,'KW-2','pending',1,'SOURCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
             )
         with self.assertRaisesRegex(ValueError, "different task set"):
             create_batch_run(self.db, "BATCH-1", ["EXP-1", "EXP-2"])
@@ -398,8 +398,22 @@ class TaskRunCatalogTests(unittest.TestCase):
             ("FAILED", "wordstat_collection", "failed"),
             ("WRONG-STAGE", "semantic_expansion_batch", "succeeded"),
         ]
-        for batch_id, stage, status in cases:
-            task_id = "EXP-1"
+        for index, (batch_id, stage, status) in enumerate(cases):
+            task_id = "EXP-1" if index == 0 else f"EXP-CASE-{index}"
+            if index:
+                keyword_id = f"KW-CASE-{index}"
+                with connect(self.db) as db:
+                    db.execute(
+                        "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
+                        "VALUES (?,?,?,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                        (keyword_id, keyword_id, keyword_id),
+                    )
+                    db.execute(
+                        "INSERT INTO semantic_expansion_tasks(task_id,keyword_id,region_id,depth,root_keyword_id,"
+                        "status,priority,source_collection_run_id,created_at,updated_at) "
+                        "VALUES (?,?, '225',1,?,'pending',1,'SOURCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                        (task_id, keyword_id, keyword_id),
+                    )
             create_batch_run(self.db, batch_id, [task_id])
             if stage is not None:
                 child_id = task_collection_run_id(task_id)
@@ -428,9 +442,13 @@ class TaskRunCatalogTests(unittest.TestCase):
     def test_reconciliation_keeps_parent_partial_when_other_task_is_pending(self):
         with connect(self.db) as db:
             db.execute(
+                "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
+                "VALUES ('KW-2','query-2','query-2','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+            )
+            db.execute(
                 "INSERT INTO semantic_expansion_tasks(task_id,keyword_id,region_id,depth,root_keyword_id,"
                 "status,priority,source_collection_run_id,created_at,updated_at) "
-                "VALUES ('EXP-2','KW','225',1,'KW','pending',1,'SOURCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
+                "VALUES ('EXP-2','KW-2','225',1,'KW-2','pending',1,'SOURCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
             )
         create_batch_run(self.db, "BATCH-MIXED", ["EXP-1", "EXP-2"])
         child = self.create_child_run()
