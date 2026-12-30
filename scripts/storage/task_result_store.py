@@ -754,7 +754,7 @@ def _read_verified_ledger(
                     or payload.get("task_id") != task_id
                     or not isinstance(payload.get("request_id"), str)
                     or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", payload["request_id"])
-                    or (legacy_match and payload.get("request_id") != legacy_match.group(1))
+                    or (legacy_match and not sequence_match and payload.get("request_id") != legacy_match.group(1))
                     or (sequence_match and int(sequence_match.group(1)) != payload.get("sequence"))
                     or type(payload.get("sequence")) is not int or payload["sequence"] < 1
                     or not isinstance(payload.get("service"), str) or not payload["service"].strip()
