@@ -57,19 +57,6 @@ def restore_partitioned_runtime(
     finally:
         connection.close()
 
-    # Recheck the task namespace after partition restoration. This is not a
-    # cross-resource transaction/CAS, but it detects task Release drift across
-    # the restore window and refuses to report a ready runtime on mismatch.
-    final_preflight = inspect_task_batch_recovery(repo, tasks, runner=runner)
-    if (
-        final_preflight.get("status") != "verified"
-        or final_preflight.get("final_inventory_verified") is not True
-        or final_preflight.get("allowed_orphans") != descriptors
-    ):
-        raise RuntimeError(
-            "task recovery evidence changed during partition restore; runtime is not ready"
-        )
-
     return {
         "status": "ready",
         "snapshot_id": snapshot["snapshot_id"],
@@ -187,6 +174,19 @@ def restore_partitioned_runtime_with_task_preflight(
         )
     finally:
         connection.close()
+
+    # Recheck the task namespace after partition restoration. This is not a
+    # cross-resource transaction/CAS, but it detects Release inventory drift
+    # across the restore window and refuses to report a ready runtime on mismatch.
+    final_preflight = inspect_task_batch_recovery(repo, tasks, runner=runner)
+    if (
+        final_preflight.get("status") != "verified"
+        or final_preflight.get("final_inventory_verified") is not True
+        or final_preflight.get("allowed_orphans") != descriptors
+    ):
+        raise RuntimeError(
+            "task recovery evidence changed during partition restore; runtime is not ready"
+        )
 
     return {
         "status": "ready",
