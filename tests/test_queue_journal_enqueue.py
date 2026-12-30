@@ -222,10 +222,10 @@ class QueueJournalEnqueueTests(unittest.TestCase):
                 "VALUES ('OBS-1','KW-CHILD','225','SOURCE','MISSING-PARTITION')"
             )
             db.commit()
-            db.execute("PRAGMA foreign_keys = ON")
             with self.assertRaisesRegex(ValueError, "legacy and compact provenance disagree|compact provenance"):
                 apply_task_enqueue_event(db, self.event([self.task()]))
             db.execute("DELETE FROM observation_index WHERE partition_id='MISSING-PARTITION'")
+            db.execute("PRAGMA foreign_keys = ON")
 
     def test_compact_provenance_mismatch_fails_closed_without_payload_table(self):
         with connect(self.db_path) as db:
