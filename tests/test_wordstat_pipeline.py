@@ -161,21 +161,23 @@ class WordstatImporterTests(unittest.TestCase):
 
 
 class WordstatCollectorTests(unittest.TestCase):
-    def register_source_partition(self, db, run_id):
+    def register_source_partition(self, db_path, run_id):
+        from common.database import connect
         from scripts.storage.observation_catalog import register_partition
-        rows = db.execute(
-            "SELECT observation_id, keyword_id, region_id FROM keyword_observations "
-            "WHERE run_id=? ORDER BY observation_id",
-            (run_id,),
-        ).fetchall()
-        register_partition(
-            db, partition_id=f"partition-{run_id}", run_id=run_id,
-            file_name=f"{run_id}.sqlite", schema_version=1,
-            row_count=len(rows), sha256="c" * 64,
-            storage_locator=f"github-release://{run_id}",
-            verified_at="2026-01-01T00:00:00Z",
-            observation_records=[tuple(row) for row in rows],
-        )
+        with connect(db_path) as db:
+            rows = db.execute(
+                "SELECT observation_id, keyword_id, region_id FROM keyword_observations "
+                "WHERE run_id=? ORDER BY observation_id",
+                (run_id,),
+            ).fetchall()
+            register_partition(
+                db, partition_id=f"partition-{run_id}", run_id=run_id,
+                file_name=f"{run_id}.sqlite", schema_version=1,
+                row_count=len(rows), sha256="c" * 64,
+                storage_locator=f"github-release://{run_id}",
+                verified_at="2026-01-01T00:00:00Z",
+                observation_records=[tuple(row) for row in rows],
+            )
 
     def enqueue_with_local_journal(self, journal, db, *args, **kwargs):
         with (
