@@ -423,7 +423,6 @@ class WordstatCollectorTests(unittest.TestCase):
         with (
             patch.object(wordstat_collector, "get_yandex_credentials", return_value=("fake", "folder")),
             patch.object(wordstat_collector.requests, "Session", return_value=Session()),
-            patch.object(wordstat_collector, "MAX_RETRIES", 1),
         ):
             with tempfile.TemporaryDirectory() as temp:
                 with self.assertRaises(RuntimeError):
