@@ -1375,9 +1375,13 @@ def _verified_ledger_head(
         repo, task_id, runner, intent_run_id=intent_run_id,
     )
 
-def _reconcile_task_request_anchor(repo: str, task_id: str, runner) -> dict | None:
-    """Reconcile a verified ledger-ahead crash, but never roll back an anchor."""
-    sequence, event_hash = _verified_ledger_head(repo, task_id, runner)
+def _reconcile_task_request_anchor(
+    repo: str, task_id: str, runner, *, intent_run_id: str | None = None,
+) -> dict | None:
+    """Reconcile a verified ledger-ahead crash in one explicit intent namespace."""
+    sequence, event_hash = _verified_ledger_head(
+        repo, task_id, runner, intent_run_id=intent_run_id,
+    )
     try:
         verify_task_request_anchor(repo, task_id, sequence, event_hash, runner=runner)
     except RuntimeError as exc:
@@ -1388,7 +1392,9 @@ def _reconcile_task_request_anchor(repo: str, task_id: str, runner) -> dict | No
             anchors_sequence = _anchor_sequence(repo, task_id, runner)
             if anchors_sequence < sequence:
                 for seq in range(anchors_sequence + 1, sequence + 1):
-                    digest = event_hash if seq == sequence else _event_hash_at(repo, task_id, seq, runner)
+                    digest = event_hash if seq == sequence else _event_hash_at(
+                        repo, task_id, seq, runner, intent_run_id=intent_run_id,
+                    )
                     record_task_request_anchor(repo, task_id, seq, digest, runner=runner)
                 return verify_task_request_anchor(repo, task_id, sequence, event_hash, runner=runner)
         raise
@@ -1421,6 +1427,134 @@ def _event_hash_at(
                 or payload.get("checkpoint_hash") != _canonical_digest(body)):
             raise RuntimeError(f"Invalid checkpoint while reconciling anchor for {task_id}")
         return events_hash_from_checkpoint(payload)
+
+def record_v2_task_request_event(
+    repo: str, task_id: str, request_id: str, requested_at: float,
+    service: str = "yandex_wordstat", runner=None, *,
+    owner_token: str | None = None,
+) -> dict:
+    """Reserve one V2 API request and verify its independent anchor before HTTP.
+
+    The caller must invoke the provider only after this function returns.
+    Reusing an existing reservation is always blocked because the prior
+    process may have reached the provider before crashing.
+    """
+    _validate_task_id(task_id)
+    if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", request_id):
+        raise ValueError("request_id contains unsupported characters")
+    if not isinstance(service, str) or not service.strip():
+        raise ValueError("service must be a non-empty string")
+    if isinstance(requested_at, bool) or not isinstance(requested_at, (int, float)) or not math.isfinite(float(requested_at)):
+        raise ValueError("requested_at must be a finite number")
+    owner_token = _require_task_owner_token(repo, task_id, owner_token, "request reservation")
+    from scripts.storage.task_release_inventory import fetch_task_release_inventory
+    from scripts.storage.task_release_namespace import (
+        resolve_task_namespace_from_inventory, v2_intent_run_id,
+    )
+
+    command_runner = runner or subprocess.run
+    run_id = v2_intent_run_id(task_id)
+    tag = f"wordstat-{run_id}"
+    inventory = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution = resolve_task_namespace_from_inventory(task_id, inventory)
+    if (
+        resolution.get("status") != "v2_payload_validation_required"
+        or resolution.get("intent_tags") != [tag]
+    ):
+        raise RuntimeError(
+            f"V2 task namespace is not uniquely verified for request reservation: "
+            f"{resolution.get('status')}"
+        )
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-owner-check-") as directory:
+        marker = _verify_intent_for_ledger_run_id(
+            repo, task_id, run_id, Path(directory) / "intent", command_runner,
+            expected_asset_identities=_inventory_asset_identities(
+                inventory, tag,
+                {
+                    f"wordstat-task-{task_id}.intent.json",
+                    f"wordstat-task-{task_id}.intent.json.manifest.json",
+                },
+            ),
+        )
+        intent_payload = json.loads(marker.read_text(encoding="utf-8"))
+    if intent_payload.get("owner_token") != owner_token:
+        raise RuntimeError(f"V2 task intent owner token mismatch for {task_id}; refusing request reservation")
+
+    current_assets = _asset_names(repo, tag, command_runner)
+    if current_assets is None:
+        raise RuntimeError("cannot record a V2 API request before its intent marker")
+    events = _read_verified_ledger(
+        repo, task_id, command_runner, intent_run_id=run_id,
+    )
+    _reconcile_task_request_anchor(
+        repo, task_id, command_runner, intent_run_id=run_id,
+    )
+    normalized = {
+        "request_id": request_id,
+        "service": service,
+        "requested_at": float(requested_at),
+    }
+    existing = next((event for event in events if event["request_id"] == request_id), None)
+    if existing is not None:
+        if existing != normalized:
+            raise RuntimeError(f"Conflicting durable API request event: {request_id}")
+        raise RuntimeError(
+            f"V2 API request reservation already exists for task {task_id}: {request_id}; "
+            "refusing to authorize a duplicate or ambiguous HTTP attempt"
+        )
+    _ensure_request_ledger_capacity(len(current_assets))
+    sequence = len(events) + 1
+    previous_hash = "0" * 64
+    if events:
+        previous_hash = _read_verified_ledger_hash(
+            repo, task_id, command_runner, intent_run_id=run_id,
+        )
+    body = {
+        "schema_version": _LEDGER_EVENT_SCHEMA,
+        "task_id": task_id,
+        "sequence": sequence,
+        "request_id": request_id,
+        "service": service,
+        "requested_at": float(requested_at),
+        "previous_event_hash": previous_hash,
+    }
+    event = {**body, "event_hash": _canonical_digest(body)}
+    _upload_ledger_asset(repo, tag, _request_event_name(sequence), event, command_runner)
+    checkpoint_body = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "sequence": sequence,
+        "event_hash": event["event_hash"],
+    }
+    checkpoint = {
+        **checkpoint_body,
+        "checkpoint_hash": _canonical_digest(checkpoint_body),
+    }
+    _upload_ledger_asset(
+        repo, tag, _checkpoint_name(sequence), checkpoint, command_runner,
+    )
+    record_task_request_anchor(
+        repo, task_id, sequence, event["event_hash"], runner=command_runner,
+    )
+    verified_events = _read_verified_ledger_raw(
+        repo, task_id, command_runner, intent_run_id=run_id,
+    )
+    binding = _inspect_v2_ledger_anchor_binding(repo, task_id, command_runner)
+    if (
+        len(verified_events) != sequence
+        or verified_events[-1].get("event_hash") != event["event_hash"]
+        or binding.get("status") != "matched"
+    ):
+        raise RuntimeError(
+            f"V2 request reservation or independent anchor failed final verification for {task_id}"
+        )
+    return {
+        **normalized,
+        "sequence": sequence,
+        "event_hash": event["event_hash"],
+        "namespace": "v2",
+    }
+
 
 def record_task_request_event(repo: str, task_id: str, request_id: str, requested_at: float,
                               service: str = "yandex_wordstat", runner=None, *,
