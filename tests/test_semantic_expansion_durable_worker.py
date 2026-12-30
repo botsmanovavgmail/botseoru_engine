@@ -584,7 +584,10 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
 
         
         def publish_then_crash(**kwargs):
-            if kwargs["event_type"] != "task_outcome_recorded":
+            if (
+                kwargs["event_type"] != "task_outcome_recorded"
+                or kwargs.get("payload", {}).get("outcome") != "succeeded"
+            ):
                 return self.queue_journal.append(**kwargs)
             stream = self.queue_journal.events.setdefault(kwargs["stream_id"], [])
             event = build_queue_event(
