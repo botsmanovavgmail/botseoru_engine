@@ -9,7 +9,7 @@ from scripts.collectors.durable_wordstat_collection_worker import process_wordst
 from scripts.storage.task_errors import TaskInfrastructureError
 from scripts.storage.task_recovery import task_collection_run_id
 from scripts.storage.task_result_store import mark_v2_task_attempt_started
-from scripts.storage.task_release_namespace import v2_intent_run_id
+from scripts.storage.task_release_namespace import v2_intent_run_id, v2_result_run_id
 from tests.test_github_release_store import FakeGh
 
 CSV = (
@@ -70,7 +70,7 @@ class DurableWordstatCollectionWorkerTests(unittest.TestCase):
         self.assertEqual(result["source"], "collected_and_staged")
         self.assertEqual(result["run_id"], task_collection_run_id("WORDSTAT-RUN-1"))
         self.assertIn("wordstat-" + v2_intent_run_id("WORDSTAT-RUN-1"), self.gh.releases)
-        self.assertIn("wordstat-TASK-V2-RESULT-" + __import__("hashlib").sha256(b"WORDSTAT-RUN-1").hexdigest(), self.gh.releases)
+        self.assertIn("wordstat-" + v2_result_run_id("WORDSTAT-RUN-1"), self.gh.releases)
         self.assertEqual(self.calls[0][0], "collect")
         self.assertEqual(self.calls[1], ("import", result["run_id"], True, True))
 
