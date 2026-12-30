@@ -280,7 +280,8 @@ class TaskRunCatalogTests(unittest.TestCase):
                 "AND event_type='semantic_expansion_batch_finished'"
             ).fetchone()[0]
         self.assertEqual(parent["status"], "partial")
-        self.assertEqual(cursor["sequence"], 4)
+        # Retry replays the already-published finalization event exactly once.
+        self.assertEqual(cursor["sequence"], 3)
         self.assertEqual(finished, 1)
 
     def test_finalized_batch_rejects_late_task_transitions_and_reuse(self):
