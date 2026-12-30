@@ -37,7 +37,7 @@ class RateLimitConcurrencyTests(unittest.TestCase):
 
             successes = [value for value in results if not isinstance(value, str)]
             failures = [value for value in results if isinstance(value, str)]
-            self.assertEqual(len(successes), 1)
+            self.assertEqual(len(successes), 1, results)
             self.assertEqual(len(failures), 1)
             self.assertIn("safety budget reached", failures[0])
             with connect(database) as db:
