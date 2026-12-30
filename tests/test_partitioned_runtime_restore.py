@@ -86,7 +86,7 @@ class PartitionedRuntimeRestoreTests(unittest.TestCase):
         self.assertEqual((observed["repo"], observed["partition_dir"]),
                          ("owner/repo", self.partitions))
         self.assertIs(observed["snapshot"], snapshot)
-        self.assertIs(kwargs["registry_snapshot"], snapshot)
+        self.assertIs(restore_corpus.call_args.kwargs["registry_snapshot"], snapshot)
         self.assertEqual(result["status"], "ready")
         self.assertEqual(result["snapshot_id"], "snap-1")
         self.assertEqual(result["partition_corpus"], expected_corpus)
