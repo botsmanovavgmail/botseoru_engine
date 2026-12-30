@@ -738,6 +738,7 @@ def _read_verified_ledger(
         checkpoint_names = {name for name in names if name.startswith("ledger-checkpoint-") and name.endswith(".json")}
         if event_names and not checkpoint_names and any(
             re.fullmatch(r"request-[A-Za-z0-9-]{1,80}\.json", name)
+            and not re.fullmatch(r"request-event-\d{8}\.json", name)
             for name in event_names
         ):
             raise RuntimeError(f"Uncheckpointed legacy API request events for task {task_id}")
