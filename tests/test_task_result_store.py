@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from scripts.storage.task_result_store import (
     mark_task_attempt_started,
     mark_v2_task_attempt_started,
     record_task_request_event,
+    record_v2_task_request_event,
     restore_task_request_events,
     restore_task_result,
     stage_task_result,
@@ -480,6 +482,30 @@ class TaskResultStoreTests(unittest.TestCase):
         self.assertNotIn(
             "wordstat-TASK-INTENT-INTENT-EXP-42", self.gh.releases
         )
+
+    def test_v2_request_reservation_is_anchored_before_return(self):
+        provenance = {
+            "region_id": "225",
+            "collected_at": "2026-12-30T12:00:00+00:00",
+            "source_file": "wordstat-task-EXP-42.csv",
+        }
+        intent = mark_v2_task_attempt_started(
+            "Metallianoru/scripts", "EXP-42", self.gh,
+            provenance=provenance,
+        )
+        reserved = record_v2_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-v2-1", 1700000001.0,
+            runner=self.gh, owner_token=intent["owner_token"],
+        )
+        self.assertEqual(reserved["namespace"], "v2")
+        self.assertEqual(reserved["sequence"], 1)
+        tag = "wordstat-" + intent["intent_run_id"]
+        self.assertIn("request-event-00000001.json", self.gh.releases[tag])
+        self.assertIn("ledger-checkpoint-00000001.json", self.gh.releases[tag])
+        anchor_tag = "wordstat-ledger-anchors-" + hashlib.sha256(
+            b"EXP-42"
+        ).hexdigest()[:32]
+        self.assertEqual(len(self.gh.releases[anchor_tag]), 1)
 
     def test_v2_intent_publisher_uses_collision_free_tag_and_schema_v4(self):
         provenance = {
