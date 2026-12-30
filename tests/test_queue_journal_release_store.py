@@ -42,7 +42,11 @@ class FakeGh:
             if tag not in self.releases:
                 raise subprocess.CalledProcessError(1, args, stderr="release not found")
             return subprocess.CompletedProcess(
-                args, 0, json.dumps({"assets": [{"name": n} for n in self.releases[tag]]}), ""
+                args, 0, json.dumps({
+                    "assets": [{"name": n} for n in self.releases[tag]],
+                    "isDraft": False,
+                    "isPrerelease": False,
+                }), ""
             )
         if command == "create":
             with self.lock:
