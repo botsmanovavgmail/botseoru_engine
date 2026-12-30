@@ -252,7 +252,7 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return {
+        manifest = {
             "schema_version": 2,
             "run_id": run_id,
             "file": target.name,
@@ -260,6 +260,8 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
             "sha256": digest,
             "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
     def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
@@ -267,6 +269,9 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
     monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
@@ -329,20 +334,26 @@ def test_concrete_callbacks_retry_after_remote_upload_was_published(tmp_path, mo
         upload_calls["count"] += 1
         if upload_calls["count"] == 1:
             raise RuntimeError("simulated crash after remote asset publication")
-        return {
-            "schema_version": 1,
+        manifest = {
+            "schema_version": 2,
             "run_id": run_id,
             "file": target.name,
             "size_bytes": target.stat().st_size,
             "sha256": digest,
+            "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
     monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
@@ -467,17 +478,26 @@ def test_concrete_callbacks_retry_after_catalog_registration_before_finalize(tmp
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return {
-            "schema_version": 1, "run_id": run_id, "file": target.name,
-            "size_bytes": target.stat().st_size, "sha256": digest,
+        manifest = {
+            "schema_version": 2,
+            "run_id": run_id,
+            "file": target.name,
+            "size_bytes": target.stat().st_size,
+            "sha256": digest,
+            "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
     monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
@@ -525,17 +545,26 @@ def test_concrete_callbacks_accept_valid_zero_observation_result(tmp_path, monke
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return {
-            "schema_version": 1, "run_id": run_id, "file": target.name,
-            "size_bytes": target.stat().st_size, "sha256": digest,
+        manifest = {
+            "schema_version": 2,
+            "run_id": run_id,
+            "file": target.name,
+            "size_bytes": target.stat().st_size,
+            "sha256": digest,
+            "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
     monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
@@ -742,7 +771,7 @@ def test_snapshot_rollback_adopts_published_partition_without_rewriting_bytes(tm
             raise RuntimeError("simulated runner crash after complete remote partition publication")
         return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_dir = remote_root / run_id
