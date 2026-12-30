@@ -795,7 +795,7 @@ def test_snapshot_rollback_adopts_published_partition_without_rewriting_bytes(tm
         db, "region-1", "Metallianoru/scripts",
         tmp_path / "partitions-first", tmp_path / "remote-verify",
     )
-    with pytest.raises(RuntimeError, match="after remote partition publication"):
+    with pytest.raises(RuntimeError, match="after complete remote partition publication"):
         publish_partitioned_import(source, "WORDSTAT-ADOPT-001", **callbacks)
     original_partition = next((remote_root / "WORDSTAT-ADOPT-001").glob("*.sqlite"))
     original_bytes = original_partition.read_bytes()
