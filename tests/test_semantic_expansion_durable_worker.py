@@ -647,7 +647,8 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             batch_run_id="BATCH-TEST-SECOND",
             callbacks_factory=self.callbacks_factory,
         )
-        self.assertEqual(second["status"], "succeeded")
+        # Startup recovery finalizes the prior batch; this invocation has no new work.
+        self.assertEqual(second["status"], "empty")
         self.assertEqual(
             [event[1] for event in self.events if event[0] == "collect"],
             ["EXP-1"],
@@ -670,8 +671,8 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
             ).fetchone()
         self.assertEqual(association["outcome"], "collected")
         self.assertEqual(association["task_run_id"], task_collection_run_id("EXP-1"))
-        # One task-outcome event plus the batch-finalized event were replayed.
-        self.assertEqual(cursor["sequence"], 2)
+        # The task outcome and batch finalization were both replayed.
+        self.assertEqual(cursor["sequence"], 4)
         self.assertEqual(parent["status"], "succeeded")
 
     def test_worker_reconciles_interrupted_running_batch_before_new_selection(self):
