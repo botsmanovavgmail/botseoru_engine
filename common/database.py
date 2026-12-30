@@ -6,7 +6,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from common.config import DEFAULT_DB_PATH
-from scripts.storage.observation_catalog import (\n    ensure_catalog_schema, verify_lineage_observation_index,\n)
+from scripts.storage.observation_catalog import (
+    ensure_catalog_schema, verify_lineage_observation_index,
+)
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "docs" / "schema.sql"
 
