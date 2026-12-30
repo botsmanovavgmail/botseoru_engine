@@ -490,7 +490,7 @@ class TaskResultStoreTests(unittest.TestCase):
         self.start_v2()
         stage_v2_task_result("Metallianoru/scripts", "EXP-42", self.source, self.gh)
         self.gh.releases[self.result_tag]["unrelated.bin"] = b"unexpected"
-        with self.assertRaisesRegex(RuntimeError, "asset inventory"):
+        with self.assertRaisesRegex(RuntimeError, "blocked_result_inventory"):
             restore_task_result(
                 "Metallianoru/scripts", "EXP-42", self.root / "restored", self.gh
             )
