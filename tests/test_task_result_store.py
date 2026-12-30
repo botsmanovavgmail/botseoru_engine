@@ -10,8 +10,6 @@ from pathlib import Path
 from scripts.storage.task_result_store import (
     mark_task_attempt_started,
     mark_v2_task_attempt_started,
-    v2_intent_run_id,
-    v2_result_run_id,
     record_task_request_event,
     record_v2_task_request_event,
     record_v2_task_request_event,
@@ -23,6 +21,7 @@ from scripts.storage.task_result_store import (
     TaskAttemptInProgressError,
     _ensure_request_ledger_capacity,
 )
+from scripts.storage.task_release_namespace import v2_intent_run_id, v2_result_run_id
 from tests.test_github_release_store import FakeGh
 
 
