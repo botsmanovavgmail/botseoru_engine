@@ -68,6 +68,15 @@ class QueueJournalEnqueueTests(unittest.TestCase):
             }],
         }
 
+    def register_valid_source(self, db):
+        register_partition(
+            db, partition_id="partition-source", run_id="SOURCE",
+            file_name="source.sqlite", schema_version=1, row_count=1,
+            sha256="a" * 64, storage_locator="github-release://source",
+            verified_at="2026-01-01T00:00:00Z",
+            observation_records=[("OBS-1", "KW-CHILD", "225")],
+        )
+
     def test_event_creates_task_and_lineage(self):
         parent = {
             "keyword_id": "KW-PARENT",
@@ -78,6 +87,7 @@ class QueueJournalEnqueueTests(unittest.TestCase):
         }
         event = self.event([self.task()], [parent])
         with connect(self.db_path) as db:
+            self.register_valid_source(db)
             apply_task_enqueue_event(db, event)
         with connect(self.db_path) as db:
             task = db.execute(
@@ -99,6 +109,7 @@ class QueueJournalEnqueueTests(unittest.TestCase):
                 "INSERT INTO semantic_expansion_tasks(task_id,keyword_id,region_id,depth,root_keyword_id,status,priority,source_collection_run_id,created_at,updated_at) "
                 "VALUES ('EXP-1','KW-CHILD','225',1,'KW-PARENT','pending',123,'SOURCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
             )
+            self.register_valid_source(db)
             apply_task_enqueue_event(db, self.event([self.task(create_task=False)]))
         with connect(self.db_path) as db:
             self.assertEqual(
@@ -116,6 +127,7 @@ class QueueJournalEnqueueTests(unittest.TestCase):
                 "INSERT INTO semantic_expansion_tasks(task_id,keyword_id,region_id,depth,root_keyword_id,status,priority,max_impressions,source_collection_run_id,created_at,updated_at) "
                 "VALUES ('EXP-1','KW-CHILD','225',1,'KW-PARENT','pending',123,123,'SOURCE','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')"
             )
+            self.register_valid_source(db)
             item = self.task(create_task=False)
             item["task_update"] = {"priority": 700, "max_impressions": 700}
             apply_task_enqueue_event(db, self.event([item]))
@@ -135,6 +147,7 @@ class QueueJournalEnqueueTests(unittest.TestCase):
                 "INSERT INTO semantic_expansion_tasks(task_id,keyword_id,region_id,depth,root_keyword_id,status,priority,source_collection_run_id,created_at,updated_at) "
                 "VALUES ('EXP-1','KW-CHILD','225',1,'KW-PARENT','collected',123,'SOURCE','2026-01-01T00:00:00Z','2026-01-02T00:00:00Z')"
             )
+            self.register_valid_source(db)
             db.execute("DELETE FROM semantic_expansion_tasks WHERE task_id='EXP-1'")
         item = self.task(create_task=False)
         item["task_snapshot"] = {
