@@ -341,12 +341,16 @@ class TaskResultStoreTests(unittest.TestCase):
                 runner=crash_before_anchor_upload,
             )
 
-        # The next restore validates the full ledger and safely completes the
-        # missing anchor before any later request can be reserved.
+        # A later reservation first reconciles the ledger-ahead anchor,
+        # then appends its own event. Read-only restore alone never repairs.
+        record_v2_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-2", 1700000002.0,
+            runner=self.gh,
+        )
         events = restore_task_request_events(
             "Metallianoru/scripts", "EXP-42", runner=self.gh
         )
-        self.assertEqual(len(events), 1)
+        self.assertEqual(len(events), 2)
         self.assertIn("anchor-EXP-42-00000001.json", self.gh.releases[anchor_tag])
 
     def test_restore_repairs_single_uncheckpointed_tail_before_http_can_start(self):
@@ -374,14 +378,20 @@ class TaskResultStoreTests(unittest.TestCase):
         self.assertIn("request-event-00000001.json", assets)
         self.assertNotIn("ledger-checkpoint-00000001.json", assets)
 
+        with self.assertRaisesRegex(RuntimeError, "Missing API request event or checkpoint"):
+            restore_task_request_events(
+                "Metallianoru/scripts", "EXP-42", runner=self.gh
+            )
+        # The next request reservation repairs the single uncheckpointed tail
+        # before it can authorize another provider call.
+        record_v2_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-next", 1700000002.0,
+            runner=self.gh,
+        )
         restored = restore_task_request_events(
             "Metallianoru/scripts", "EXP-42", runner=self.gh
         )
-        self.assertEqual(restored, [{
-            "request_id": "req-tail",
-            "service": "yandex_wordstat",
-            "requested_at": 1700000001.0,
-        }])
+        self.assertEqual(len(restored), 2)
         self.assertIn("ledger-checkpoint-00000001.json", assets)
         from scripts.storage.task_request_anchor_store import _anchor_tag
         self.assertIn(
