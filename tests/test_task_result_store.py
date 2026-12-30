@@ -15,6 +15,7 @@ from scripts.storage.task_result_store import (
     restore_task_request_events,
     restore_task_result,
     stage_task_result,
+    stage_v2_task_result,
     TaskAttemptInProgressError,
     _ensure_request_ledger_capacity,
 )
@@ -482,6 +483,30 @@ class TaskResultStoreTests(unittest.TestCase):
         self.assertNotIn(
             "wordstat-TASK-INTENT-INTENT-EXP-42", self.gh.releases
         )
+
+    def test_v2_result_staging_and_restore_require_verified_request_anchor(self):
+        provenance = {
+            "region_id": "225",
+            "collected_at": "2026-12-30T12:00:00+00:00",
+            "source_file": "wordstat-task-EXP-42.csv",
+        }
+        intent = mark_v2_task_attempt_started(
+            "Metallianoru/scripts", "EXP-42", self.gh,
+            provenance=provenance,
+        )
+        record_v2_task_request_event(
+            "Metallianoru/scripts", "EXP-42", "req-v2-1", 1700000001.0,
+            runner=self.gh, owner_token=intent["owner_token"],
+        )
+        staged = stage_v2_task_result(
+            "Metallianoru/scripts", "EXP-42", self.source, self.gh,
+            owner_token=intent["owner_token"],
+        )
+        self.assertEqual(staged["namespace"], "v2")
+        restored = restore_task_result(
+            "Metallianoru/scripts", "EXP-42", self.root / "v2-restored", self.gh
+        )
+        self.assertEqual(restored.read_bytes(), self.source.read_bytes())
 
     def test_v2_request_reservation_is_anchored_before_return(self):
         provenance = {
