@@ -439,22 +439,24 @@ def _task_region_id(db_path: str | Path, task_id: str) -> str:
 
 def update_batch_task_outcome(
     db_path: str | Path, batch_run_id: str, task_id: str, outcome: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> str | None:
     """Journal and apply a pending/failed outcome or successful child link."""
     return _record_task_outcome(
         db_path, batch_run_id, task_id, outcome,
-        update_task_status=False,
+        update_task_status=False, repo=repo,
     )
 
 
 def record_batch_task_success(
     db_path: str | Path, batch_run_id: str, task_id: str, outcome: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> str:
     """Journal success only after the deterministic child run is imported and succeeded."""
     if outcome not in {"restored", "collected"}:
         raise ValueError("success outcome must be restored or collected")
     result = _record_task_outcome(
-        db_path, batch_run_id, task_id, outcome, update_task_status=True,
+        db_path, batch_run_id, task_id, outcome, update_task_status=True, repo=repo,
     )
     assert result is not None
     return result
@@ -462,11 +464,12 @@ def record_batch_task_success(
 
 def record_batch_task_failure(
     db_path: str | Path, batch_run_id: str, task_id: str, error: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> None:
     """Journal and atomically apply failure to both queue and batch association."""
     _record_task_outcome(
         db_path, batch_run_id, task_id, "failed", error=error,
-        update_task_status=True,
+        update_task_status=True, repo=repo,
     )
 
 def link_task_run(
@@ -474,11 +477,12 @@ def link_task_run(
     batch_run_id: str,
     task_id: str,
     outcome: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> str:
     """Compatibility wrapper for callers recording a successfully imported task."""
     if outcome not in {"restored", "collected"}:
         raise ValueError("link_task_run requires a restored or collected outcome")
-    task_run_id = update_batch_task_outcome(db_path, batch_run_id, task_id, outcome)
+    task_run_id = update_batch_task_outcome(db_path, batch_run_id, task_id, outcome, repo=repo)
     assert task_run_id is not None
     return task_run_id
 
@@ -657,7 +661,8 @@ def batch_task_rows(db_path: str | Path, batch_run_id: str) -> list[dict]:
 
 
 def reconcile_pending_batch_links(
-    db_path: str | Path, batch_run_id: str | None = None
+    db_path: str | Path, batch_run_id: str | None = None, *,
+    repo: str = "Metallianoru/scripts",
 ) -> list[dict]:
     """Repair pending associations only through journaled success transitions.
 
@@ -696,7 +701,7 @@ def reconcile_pending_batch_links(
     touched_batches: set[str] = set()
     for current_batch_id, task_id in eligible:
         task_run_id = record_batch_task_success(
-            db_path, current_batch_id, task_id, "restored"
+            db_path, current_batch_id, task_id, "restored", repo=repo
         )
         repaired.append({
             "batch_run_id": current_batch_id,
@@ -731,5 +736,5 @@ def reconcile_pending_batch_links(
             row["run_id"] for row in db.execute(sql, params).fetchall()
         ]
     for ready_batch_id in sorted(set(ready_to_finalize) | touched_batches):
-        finalize_batch_run(db_path, ready_batch_id)
+        finalize_batch_run(db_path, ready_batch_id, repo=repo)
     return repaired
