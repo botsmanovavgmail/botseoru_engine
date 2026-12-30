@@ -418,13 +418,9 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 "INSERT INTO keyword_observations(observation_id,keyword_id,run_id,base_phrase,region_id,impressions,collected_at) "
                 "VALUES ('OBS-1','KW-1','SOURCE','metal desk','225',10,'2026-01-01T00:00:00Z')"
             )
-            from scripts.storage.observation_catalog import register_partition
-            register_partition(
-                db, partition_id="partition-source-replay", run_id="SOURCE",
-                file_name="source-replay.sqlite", schema_version=1, row_count=1,
-                sha256="b" * 64, storage_locator="github-release://source-replay",
-                verified_at="2026-01-01T00:00:00Z",
-                observation_records=[("OBS-1", "KW-1", "225")],
+            db.execute(
+                "INSERT INTO observation_index(observation_id,keyword_id,region_id,run_id,partition_id) "
+                "VALUES ('OBS-1','KW-1','225','SOURCE','partition-enqueue-SOURCE-225')"
             )
             db.execute(
                 "UPDATE semantic_expansion_tasks SET status='collected' WHERE task_id IN ('EXP-2','EXP-3')"
