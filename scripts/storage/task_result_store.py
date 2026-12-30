@@ -572,7 +572,7 @@ def stage_v2_task_result(
         if binding_name not in result_assets:
             binding_path = root / binding_name
             binding_path.write_text(
-                json.dumps(binding, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\\n",
+                json.dumps(binding, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n",
                 encoding="utf-8",
             )
             _run(
