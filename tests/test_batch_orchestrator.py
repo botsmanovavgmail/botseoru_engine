@@ -98,6 +98,13 @@ class BatchOrchestratorTests(unittest.TestCase):
             **kwargs,
         )
 
+    def test_all_batch_journal_writes_use_selected_repository(self):
+        repo = "botsmanovavgmail/botseoru_engine"
+        result = self.run_batch("BATCH-REPO-SCOPE", repo=repo)
+        self.assertEqual(result["status"], "succeeded")
+        self.assertTrue(self.queue_journal.repositories)
+        self.assertEqual(set(self.queue_journal.repositories), {repo})
+
     def test_preflight_restores_all_ledgers_before_any_collection(self):
         order = []
 
