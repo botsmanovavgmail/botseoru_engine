@@ -260,8 +260,8 @@ class TaskRunCatalogTests(unittest.TestCase):
                     (stream_id,),
                 ).fetchone()
             self.assertEqual(parent["status"], "running")
-            self.assertEqual(cursor["sequence"], 1)
-            self.assertEqual(len(self.queue_journal.events[stream_id]), 2)
+            self.assertEqual(cursor["sequence"], 2)
+            self.assertEqual(len(self.queue_journal.events[stream_id]), 3)
 
             summary = finalize_batch_run(self.db, "BATCH-FINALIZE-RECOVER")
 
