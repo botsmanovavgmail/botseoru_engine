@@ -196,6 +196,10 @@ class QueueJournalEnqueueTests(unittest.TestCase):
             ensure_catalog_schema(db)
             db.execute(
                 "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
+                "VALUES ('KW-PARENT','parent','Parent','2026-01-01','2026-01-01')"
+            )
+            db.execute(
+                "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
                 "VALUES ('KW-WRONG','wrong','Wrong','2026-01-01','2026-01-01')"
             )
             register_partition(
@@ -211,12 +215,13 @@ class QueueJournalEnqueueTests(unittest.TestCase):
 
     def test_replay_rejects_compact_index_without_registered_partition(self):
         with connect(self.db_path) as db:
-            db.execute("PRAGMA foreign_keys = OFF")
             ensure_catalog_schema(db)
+            db.execute("PRAGMA foreign_keys = OFF")
             db.execute(
                 "INSERT INTO observation_index(observation_id,keyword_id,region_id,run_id,partition_id) "
                 "VALUES ('OBS-1','KW-CHILD','225','SOURCE','MISSING-PARTITION')"
             )
+            db.commit()
             db.execute("PRAGMA foreign_keys = ON")
             with self.assertRaisesRegex(ValueError, "legacy and compact provenance disagree|compact provenance"):
                 apply_task_enqueue_event(db, self.event([self.task()]))
@@ -226,6 +231,10 @@ class QueueJournalEnqueueTests(unittest.TestCase):
         with connect(self.db_path) as db:
             db.execute("PRAGMA foreign_keys = OFF")
             ensure_catalog_schema(db)
+            db.execute(
+                "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
+                "VALUES ('KW-PARENT','parent','Parent','2026-01-01','2026-01-01')"
+            )
             db.execute(
                 "INSERT INTO keywords(keyword_id,normalized_query,display_query,first_seen_at,created_at) "
                 "VALUES ('KW-WRONG','wrong','Wrong','2026-01-01','2026-01-01')"
