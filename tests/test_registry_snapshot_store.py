@@ -821,7 +821,7 @@ class RegistrySnapshotStoreTests(unittest.TestCase):
     def test_restore_accepts_legacy_two_asset_snapshot_after_full_verification(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = self.make_db(root / "source.sqlite", "legacy-snapshot")
+            source = self.make_db(root / "seo_pipeline.sqlite", "legacy-snapshot")
             destination = self.make_db(root / "destination.sqlite", "bootstrap")
             gh = FakeGh()
             store.upload_partition(
