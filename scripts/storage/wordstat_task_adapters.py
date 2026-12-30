@@ -18,11 +18,11 @@ from common.rate_limit import restore_api_request_events
 from scripts.storage.task_errors import TaskInfrastructureError
 from scripts.storage.task_recovery import task_collection_run_id
 from scripts.storage.task_result_store import (
-    mark_task_attempt_started,
-    record_task_request_event,
+    mark_v2_task_attempt_started,
+    record_v2_task_request_event,
     restore_task_request_events,
     restore_task_result,
-    stage_task_result,
+    stage_v2_task_result,
     TaskAttemptInProgressError,
 )
 
@@ -103,9 +103,7 @@ def build_wordstat_task_callbacks(
         target = Path(destination)
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            task_provenance = None
-            if partitioned_import:
-                task_provenance = {
+            task_provenance = {
                     "region_id": canonical_region_id(str(region_id)),
                     "collected_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "source_file": f"wordstat-task-{task_id}.csv",
@@ -113,21 +111,25 @@ def build_wordstat_task_callbacks(
             if mark_attempt_started is not None:
                 marker = lambda current_task_id: mark_attempt_started(current_task_id)
             else:
-                marker = lambda current_task_id: mark_task_attempt_started(
+                marker = lambda current_task_id: mark_v2_task_attempt_started(
                     repo, current_task_id, runner=runner,
                     provenance=task_provenance,
                 )
             intent_marked = False
+            task_owner_token: str | None = None
 
             def before_request() -> None:
-                nonlocal intent_marked
+                nonlocal intent_marked, task_owner_token
                 if not intent_marked:
-                    marker(task_id)
+                    intent = marker(task_id)
+                    if isinstance(intent, dict):
+                        task_owner_token = intent.get("owner_token")
                     intent_marked = True
 
             recorder = record_request_event or (
-                lambda request_id, requested_at: record_task_request_event(
-                    repo, task_id, request_id, requested_at, runner=runner
+                lambda request_id, requested_at: record_v2_task_request_event(
+                    repo, task_id, request_id, requested_at, runner=runner,
+                    owner_token=task_owner_token,
                 )
             )
 
@@ -175,9 +177,9 @@ def build_wordstat_task_callbacks(
     def stage_result(task_id: str, source: str | Path):
         try:
             if runner is None:
-                staged = stage_task_result(repo, task_id, source)
+                staged = stage_v2_task_result(repo, task_id, source)
             else:
-                staged = stage_task_result(repo, task_id, source, runner=runner)
+                staged = stage_v2_task_result(repo, task_id, source, runner=runner)
             if partitioned_import and not isinstance(staged.get("provenance"), dict):
                 raise RuntimeError(
                     "partition-first import requires schema-v3 durable task provenance; "
