@@ -112,7 +112,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
         def stage(task_id, source):
             self.events.append(("stage", task_id))
             self.durable[task_id] = source.read_bytes()
-        def importer(run_id, source):
+        def importer(run_id, source, durable_task=None):
             self.events.append(("import", run_id))
             with connect(self.db) as db:
                 db.execute(
@@ -426,7 +426,15 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
                 verified_at="2026-01-01T00:00:00Z",
                 observation_records=[("OBS-1", "KW-1", "225")],
             )
+            db.execute(
+                "UPDATE semantic_expansion_tasks SET status='collected' WHERE task_id IN ('EXP-2','EXP-3')"
+            )
+            db.execute("DELETE FROM semantic_expansion_lineage WHERE task_id='EXP-1'")
             db.execute("DELETE FROM semantic_expansion_tasks WHERE task_id='EXP-1'")
+            db.execute(
+                "DELETE FROM semantic_expansion_queue_journal_cursors "
+                "WHERE stream_id='semantic-expansion-region-225'"
+            )
 
         stream_id = "semantic-expansion-region-225"
         recorded = [
