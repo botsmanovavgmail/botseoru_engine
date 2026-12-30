@@ -389,7 +389,7 @@ class DurableSemanticExpansionWorkerTests(unittest.TestCase):
     def test_real_adapters_restore_result_without_paid_recollection(self):
         source = self.root / "pre-staged.csv"
         source.write_text(CSV, encoding="utf-8")
-        mark_task_attempt_started("owner/repo", "EXP-1", self.gh)
+        self.start_v2('EXP-1')
         stage_v2_task_result('owner/repo', 'EXP-1', source, self.gh)
         result = self.run_real_worker()
         self.assertEqual(result["status"], "succeeded")
