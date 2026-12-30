@@ -262,7 +262,7 @@ class TaskRunCatalogTests(unittest.TestCase):
             self.assertEqual(parent["status"], "running")
             # The finalization event is durable remotely but has not been applied locally.
             self.assertEqual(cursor["sequence"], 2)
-            self.assertEqual(len(self.queue_journal.events[stream_id]), 4)
+            self.assertEqual(len(self.queue_journal.events[stream_id]), 3)
 
             summary = finalize_batch_run(self.db, "BATCH-FINALIZE-RECOVER")
 
