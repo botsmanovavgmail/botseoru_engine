@@ -208,7 +208,7 @@ class BatchOrchestratorTests(unittest.TestCase):
 
     def test_catalog_failure_leaves_imported_task_recoverable(self):
         with patch(
-            "scripts.storage.batch_orchestrator.update_batch_task_outcome",
+            "scripts.storage.batch_orchestrator.record_batch_task_success",
             side_effect=RuntimeError("registry temporarily unavailable"),
         ):
             with self.assertRaises(BatchCatalogError):
