@@ -264,7 +264,8 @@ def restore_partition_corpus(
         "partition_id", "run_id", "file_name", "schema_version",
         "row_count", "sha256", "storage_locator",
     }
-    if columns != required:
+    allowed_optional = {"verified_at"}
+    if not required.issubset(columns) or columns - required - allowed_optional:
         raise RuntimeError("registry observation_partitions schema is missing or unsupported")
     rows = connection.execute(
         """SELECT partition_id, run_id, file_name, schema_version, row_count,
