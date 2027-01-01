@@ -692,5 +692,6 @@ def activate_published_batch_snapshot(
         "partition_dir": str(Path(partition_dir).resolve(strict=True)),
         "task_count": len(verified_tasks),
         "tasks": verified_tasks,
-        "task_success_journaling_authorized": True,
+        "task_success_journaling_authorized": batch_status == "running",
+        "already_finalized_verified": batch_status != "running",
     }
