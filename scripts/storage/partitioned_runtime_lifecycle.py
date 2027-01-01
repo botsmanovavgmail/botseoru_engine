@@ -470,8 +470,6 @@ def import_task_batch_and_publish_snapshot(
                     "replayed batch is terminal but its journal state is not independently verified: "
                     f"{terminal.get('reason', terminal.get('status'))}"
                 )
-        finally:
-            connection.close()
 
         # Recheck durable task evidence after all partition imports and
         # before committing the one batch registry snapshot.
