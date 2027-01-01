@@ -345,9 +345,49 @@ def import_task_batch_and_publish_snapshot(
         )
         parent_snapshot_id = runtime["snapshot_id"]
 
-        # Rehydrate the authoritative queue journal into the isolated registry
-        # before importing partitions. This carries the worker-created batch
-        # claim and all earlier queue transitions into the exact child snapshot.
+        connection = sqlite3.connect(workspace.database, timeout=30)
+        try:
+            imports = []
+            for task_id in normalized_ids:
+                descriptor = descriptors[task_id]
+                imported = import_restored_task_result_csv(
+                    connection,
+                    staged[task_id],
+                    workspace.partition_dir,
+                    descriptor["run_id"],
+                    descriptor["region_id"],
+                    repo,
+                    collected_at=descriptor["collected_at"],
+                    source_file=descriptor["source_file"],
+                    verified_at=verified_at,
+                    allow_empty=allow_empty,
+                    runner=runner,
+                    allowed_orphans=preflight["allowed_orphans"],
+                )
+                if imported.get("status") != "succeeded":
+                    raise RuntimeError(
+                        f"partition-first import did not succeed for task {task_id}"
+                    )
+                imports.append({
+                    "task_id": task_id,
+                    "run_id": descriptor["run_id"],
+                    "import": imported,
+                })
+            checkpoint = connection.execute(
+                "PRAGMA wal_checkpoint(TRUNCATE)"
+            ).fetchone()
+            if checkpoint is None or checkpoint[0] != 0:
+                raise RuntimeError(
+                    "registry SQLite WAL checkpoint is busy; refusing batch snapshot publication"
+                )
+            connection.commit()
+        finally:
+            connection.close()
+
+        # Rehydrate the authoritative queue journal only after every task
+        # partition and child lineage has been imported. A crash may leave
+        # success transitions durable before the corresponding child snapshot;
+        # replaying them before import would fail the lineage guard.
         regions = {str(item["region_id"]) for item in descriptors.values()}
         if len(regions) != 1:
             raise RuntimeError("verified batch task results span multiple regions")
@@ -416,45 +456,6 @@ def import_task_batch_and_publish_snapshot(
                 raise RuntimeError(
                     "replayed queue journal does not contain the exact running batch/task set"
                 )
-        finally:
-            connection.close()
-
-        connection = sqlite3.connect(workspace.database, timeout=30)
-        try:
-            imports = []
-            for task_id in normalized_ids:
-                descriptor = descriptors[task_id]
-                imported = import_restored_task_result_csv(
-                    connection,
-                    staged[task_id],
-                    workspace.partition_dir,
-                    descriptor["run_id"],
-                    descriptor["region_id"],
-                    repo,
-                    collected_at=descriptor["collected_at"],
-                    source_file=descriptor["source_file"],
-                    verified_at=verified_at,
-                    allow_empty=allow_empty,
-                    runner=runner,
-                    allowed_orphans=preflight["allowed_orphans"],
-                )
-                if imported.get("status") != "succeeded":
-                    raise RuntimeError(
-                        f"partition-first import did not succeed for task {task_id}"
-                    )
-                imports.append({
-                    "task_id": task_id,
-                    "run_id": descriptor["run_id"],
-                    "import": imported,
-                })
-            checkpoint = connection.execute(
-                "PRAGMA wal_checkpoint(TRUNCATE)"
-            ).fetchone()
-            if checkpoint is None or checkpoint[0] != 0:
-                raise RuntimeError(
-                    "registry SQLite WAL checkpoint is busy; refusing batch snapshot publication"
-                )
-            connection.commit()
         finally:
             connection.close()
 
