@@ -445,10 +445,30 @@ def import_task_batch_and_publish_snapshot(
             }
             if (
                 batch is None or batch[0] != "semantic_expansion_batch"
-                or batch[1] != "running" or associations != set(normalized_ids)
+                or associations != set(normalized_ids)
             ):
                 raise RuntimeError(
-                    "replayed queue journal does not contain the exact running batch/task set"
+                    "replayed queue journal does not contain the exact batch/task set"
+                )
+            replayed_status = batch[1]
+            expected_outcomes = {
+                row[0]: row[1] for row in connection.execute(
+                    "SELECT task_id, outcome FROM semantic_expansion_batch_tasks "
+                    "WHERE batch_run_id=?", (batch_run_id,),
+                ).fetchall()
+            }
+        finally:
+            connection.close()
+        if replayed_status != "running":
+            from scripts.storage.batch_terminal_verifier import inspect_batch_terminal_state
+            terminal = inspect_batch_terminal_state(
+                workspace.database, batch_run_id, normalized_ids, queue_events,
+                expected_outcomes=expected_outcomes,
+            )
+            if terminal.get("status") != "already_finalized_verified":
+                raise RuntimeError(
+                    "replayed batch is terminal but its journal state is not independently verified: "
+                    f"{terminal.get('reason', terminal.get('status'))}"
                 )
         finally:
             connection.close()
@@ -585,13 +605,43 @@ def activate_published_batch_snapshot(
                 "SELECT stage, status FROM pipeline_runs WHERE run_id=?",
                 (batch_run_id,),
             ).fetchone()
-            if batch is None or batch[0] != "semantic_expansion_batch" or batch[1] != "running":
+            if batch is None or batch[0] != "semantic_expansion_batch":
                 raise RuntimeError(
-                    "published batch snapshot does not contain the active batch journal; "
+                    "published batch snapshot does not contain the expected batch journal; "
                     "refusing to overwrite the worker registry"
+                )
+            batch_status = batch[1]
+            batch_tasks = {
+                row[0]: row[1] for row in probe_connection.execute(
+                    "SELECT task_id, outcome FROM semantic_expansion_batch_tasks "
+                    "WHERE batch_run_id=?", (batch_run_id,),
+                ).fetchall()
+            }
+            if set(batch_tasks) != set(normalized_ids):
+                raise RuntimeError(
+                    "published batch snapshot has a different task association set"
                 )
         finally:
             probe_connection.close()
+
+        if batch_status != "running":
+            from scripts.storage.batch_terminal_verifier import inspect_batch_terminal_state
+            from scripts.storage.queue_journal_release_store import read_queue_events
+            from scripts.storage.task_run_catalog import _task_region_id
+            regions = {_task_region_id(probe, task_id) for task_id in normalized_ids}
+            if len(regions) != 1:
+                raise RuntimeError("batch task set spans multiple queue regions")
+            events = read_queue_events(
+                repo, f"semantic-expansion-region-{next(iter(regions))}", runner=runner,
+            )
+            terminal = inspect_batch_terminal_state(
+                probe, batch_run_id, normalized_ids, events,
+                expected_outcomes=batch_tasks,
+            )
+            if terminal.get("status") != "already_finalized_verified":
+                raise RuntimeError(
+                    "terminal batch snapshot is not independently verified; refusing activation"
+                )
 
     runtime = restore_partitioned_runtime(
         repo, database, partition_dir, runner=runner,
