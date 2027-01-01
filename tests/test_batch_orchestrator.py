@@ -366,3 +366,108 @@ class BatchOrchestratorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartitionedBatchActivationRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp.name) / "registry.sqlite"
+        initialize_database(self.db)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_verified_terminal_activation_does_not_record_duplicate_task_outcomes(self):
+        import scripts.storage.batch_orchestrator as orchestrator
+
+        preparation = {
+            "status": "ready_for_partition_import",
+            "prepared_task_ids": ["EXP-1"],
+            "items": [{"task_id": "EXP-1", "source": "restored"}],
+        }
+        batch_import = {
+            "status": "published_and_readback_verified",
+            "batch_run_id": "BATCH-TERMINAL-RETRY",
+            "snapshot_id": "snapshot-terminal-retry",
+        }
+        terminal_activation = {
+            "status": "active_runtime_verified",
+            "already_finalized_verified": True,
+            "task_success_journaling_authorized": False,
+        }
+        with (
+            patch(
+                "scripts.storage.partitioned_runtime_lifecycle.activate_published_batch_snapshot",
+                return_value=terminal_activation,
+            ),
+            patch.object(
+                orchestrator, "record_batch_task_success",
+                side_effect=AssertionError("must not append a duplicate task outcome"),
+            ) as record_success,
+            patch.object(
+                orchestrator, "finalize_batch_run",
+                return_value={
+                    "run_id": "BATCH-TERMINAL-RETRY",
+                    "status": "succeeded",
+                    "counts": {"restored": 1},
+                    "total": 1,
+                },
+            ) as finalize,
+        ):
+            result = orchestrator.activate_and_finalize_partitioned_task_batch(
+                self.db,
+                "BATCH-TERMINAL-RETRY",
+                preparation,
+                batch_import,
+                repo="botsmanovavgmail/botseoru_engine",
+                active_database=self.db,
+                active_partition_dir=Path(self.temp.name) / "partitions",
+                runner=lambda *args, **kwargs: None,
+            )
+
+        self.assertEqual(result["status"], "succeeded")
+        self.assertTrue(result["idempotent_terminal_retry"])
+        self.assertEqual(result["task_outcomes"], [])
+        record_success.assert_not_called()
+        finalize.assert_called_once_with(
+            self.db, "BATCH-TERMINAL-RETRY",
+            repo="botsmanovavgmail/botseoru_engine",
+        )
+
+    def test_activation_without_success_journaling_authority_fails_closed(self):
+        import scripts.storage.batch_orchestrator as orchestrator
+
+        preparation = {
+            "status": "ready_for_partition_import",
+            "prepared_task_ids": ["EXP-1"],
+            "items": [{"task_id": "EXP-1", "source": "restored"}],
+        }
+        batch_import = {
+            "status": "published_and_readback_verified",
+            "batch_run_id": "BATCH-NO-AUTHORITY",
+            "snapshot_id": "snapshot-no-authority",
+        }
+        with (
+            patch(
+                "scripts.storage.partitioned_runtime_lifecycle.activate_published_batch_snapshot",
+                return_value={
+                    "status": "active_runtime_verified",
+                    "task_success_journaling_authorized": False,
+                },
+            ),
+            patch.object(
+                orchestrator, "record_batch_task_success",
+            ) as record_success,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "does not authorize"):
+                orchestrator.activate_and_finalize_partitioned_task_batch(
+                    self.db,
+                    "BATCH-NO-AUTHORITY",
+                    preparation,
+                    batch_import,
+                    repo="botsmanovavgmail/botseoru_engine",
+                    active_database=self.db,
+                    active_partition_dir=Path(self.temp.name) / "partitions",
+                    runner=lambda *args, **kwargs: None,
+                )
+        record_success.assert_not_called()
