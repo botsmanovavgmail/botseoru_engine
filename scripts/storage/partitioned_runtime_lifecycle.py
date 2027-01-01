@@ -402,11 +402,11 @@ def import_task_batch_and_publish_snapshot(
         from scripts.storage.queue_journal_cursor_store import replay_queue_events
         ensure_batch_task_schema(workspace.database)
         queue_events = read_queue_events(repo, stream_id, runner=runner)
-        # This lifecycle publishes the imported child snapshot before the
-        # worker journals task success. Refuse to replay a batch whose outcome
-        # or finalization events are already durable: those transitions require
-        # child lineage to exist in the restored parent snapshot, and replaying
-        # them here would otherwise fail part-way through the event suffix.
+        # The durable journal may already contain one or more task outcomes
+        # from a prior interrupted activation. They are replayed only now,
+        # after all corresponding child runs and partitions have been restored.
+        # Keep the batch claim exact; replay itself validates every transition,
+        # event-chain precondition and successful-child lineage.
         batch_events = [
             event for event in queue_events
             if isinstance(event.get("payload"), dict)
@@ -416,18 +416,12 @@ def import_task_batch_and_publish_snapshot(
             event for event in batch_events
             if event.get("event_type") == "batch_created"
         ]
-        premature_transitions = [
-            event for event in batch_events
-            if event.get("event_type") in {"task_outcome_recorded", "batch_finalized"}
-        ]
         if (
             len(created_events) != 1
             or created_events[0].get("payload", {}).get("task_ids") != normalized_ids
-            or premature_transitions
         ):
             raise RuntimeError(
-                "batch journal is not in the pre-import state: expected exactly one "
-                "matching batch_created event and no task outcome/finalization events; "
+                "batch journal does not contain exactly one matching batch_created event; "
                 "retain durable task CSVs and recover the existing batch without recollection"
             )
         replay_result = replay_queue_events(
