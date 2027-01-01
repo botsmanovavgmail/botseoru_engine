@@ -309,6 +309,27 @@ def activate_and_finalize_partitioned_task_batch(
     if activation.get("status") != "active_runtime_verified":
         raise RuntimeError("active registry/partition handoff did not verify")
 
+    # A retry may restore a child snapshot whose batch was already finalized
+    # before the previous worker stopped. The activation layer independently
+    # verifies that terminal journal state; do not append duplicate outcomes.
+    if activation.get("already_finalized_verified") is True:
+        finalized = finalize_batch_run(db_path, batch_run_id, repo=repo)
+        if finalized.get("status") != "succeeded":
+            raise RuntimeError(
+                "previously finalized batch is verified but is not succeeded"
+            )
+        return {
+            "status": "succeeded",
+            "snapshot_id": snapshot_id,
+            "activation": activation,
+            "task_outcomes": [],
+            "batch": finalized,
+            "idempotent_terminal_retry": True,
+        }
+
+    if activation.get("task_success_journaling_authorized") is not True:
+        raise RuntimeError("active snapshot does not authorize new task success events")
+
     outcomes = []
     for item in items:
         task_id = item["task_id"]
