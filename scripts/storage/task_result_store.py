@@ -324,7 +324,19 @@ def mark_task_attempt_started(
     # creating a legacy intent. A legacy-only asset lookup cannot see a V2
     # intent/result and could otherwise permit a second paid collection.
     from scripts.storage.task_release_inventory import fetch_task_release_inventory
-    from scripts.storage.task_release_namespace import resolve_task_namespace_from_inventory
+    from scripts.storage.task_release_namespace import (
+        classify_legacy_tag, resolve_task_namespace_from_inventory,
+    )
+
+    # Reject a legacy tag that is ambiguous by grammar before publishing it.
+    # Otherwise the marker itself would create an ambiguous namespace and
+    # strand the task after the upload, even though no paid request was made.
+    legacy_tag_classification = classify_legacy_tag(tag)
+    if legacy_tag_classification.get("status") != "unique":
+        raise TaskAttemptInProgressError(
+            f"task {task_id} cannot use the legacy intent namespace; "
+            "a collision-free V2 intent publisher is required"
+        )
 
     inventory_before = fetch_task_release_inventory(repo, runner=command_runner)
     resolution_before = resolve_task_namespace_from_inventory(task_id, inventory_before)
@@ -399,6 +411,217 @@ def mark_task_attempt_started(
         )
     _LOCAL_TASK_OWNER_TOKENS[(repo, task_id)] = (os.getpid(), payload["owner_token"])
     return {"task_id": task_id, "state": payload["state"], "manifest": manifest, "owner_token": payload["owner_token"]}
+
+
+def mark_v2_task_attempt_started(
+    repo: str, task_id: str, runner=None, *, provenance: dict
+) -> dict:
+    """Publish and verify a collision-free V2 paid-attempt marker.
+
+    This is a marker-only primitive: callers must not issue HTTP until this
+    function returns successfully and a V2 request reservation is durably
+    appended and independently anchored.
+    """
+    _validate_task_id(task_id)
+    from scripts.storage.task_release_inventory import fetch_task_release_inventory
+    from scripts.storage.task_release_namespace import (
+        resolve_task_namespace_from_inventory, v2_intent_run_id,
+    )
+    from scripts.storage.task_release_schema_v4 import build_v2_intent_payload
+
+    command_runner = runner or subprocess.run
+    run_id = v2_intent_run_id(task_id)
+    tag = f"wordstat-{run_id}"
+    marker_name = f"wordstat-task-{task_id}.intent.json"
+
+    inventory_before = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution_before = resolve_task_namespace_from_inventory(task_id, inventory_before)
+    if resolution_before.get("status") != "absent_from_complete_inventory":
+        raise TaskAttemptInProgressError(
+            f"task {task_id} already has or may have a durable namespace; "
+            f"refusing a new V2 paid attempt: {resolution_before.get('status')}"
+        )
+    if _asset_names(repo, tag, command_runner) is not None:
+        raise TaskAttemptInProgressError(
+            f"V2 task intent appeared during namespace preflight for {task_id}"
+        )
+
+    owner_token = secrets.token_hex(16)
+    payload = build_v2_intent_payload(task_id, owner_token, provenance)
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-intent-") as directory:
+        marker = Path(directory) / marker_name
+        marker.write_text(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        manifest = upload_partition(repo, run_id, marker, runner=command_runner)
+
+    inventory_after = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution_after = resolve_task_namespace_from_inventory(task_id, inventory_after)
+    if (
+        resolution_after.get("status") != "v2_payload_validation_required"
+        or resolution_after.get("intent_tags") != [tag]
+        or resolution_after.get("result_tags") != []
+    ):
+        raise TaskAttemptInProgressError(
+            f"V2 task namespace changed while publishing intent for {task_id}; "
+            f"refusing collection: {resolution_after.get('status')}"
+        )
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-intent-readback-") as directory:
+        verified = _verify_intent_for_ledger_run_id(
+            repo, task_id, run_id, Path(directory) / "intent", command_runner,
+            expected_asset_identities=_inventory_asset_identities(
+                inventory_after, tag,
+                {marker_name, f"{marker_name}.manifest.json"},
+            ),
+        )
+        readback = json.loads(verified.read_text(encoding="utf-8"))
+    if readback != payload:
+        raise TaskAttemptInProgressError(
+            f"V2 task intent is owned by a different publisher for {task_id}"
+        )
+    _LOCAL_TASK_OWNER_TOKENS[(repo, task_id)] = (os.getpid(), owner_token)
+    return {
+        "task_id": task_id,
+        "state": payload["state"],
+        "namespace": "v2",
+        "intent_run_id": run_id,
+        "manifest": manifest,
+        "owner_token": owner_token,
+    }
+
+
+def stage_v2_task_result(
+    repo: str, task_id: str, result_file: str | Path, runner=None, *,
+    owner_token: str | None = None,
+) -> dict:
+    """Publish a V2 result CSV and schema-v4 binding for its verified owner."""
+    _validate_task_id(task_id)
+    source = Path(result_file)
+    if not source.is_file() or source.is_symlink() or source.stat().st_size == 0:
+        raise ValueError("task result must be a non-empty existing regular file")
+    from scripts.storage.task_release_inventory import fetch_task_release_inventory
+    from scripts.storage.task_release_namespace import (
+        resolve_task_namespace_from_inventory, v2_intent_run_id, v2_result_run_id,
+    )
+    from scripts.storage.task_release_schema_v4 import build_v2_result_binding_payload
+
+    command_runner = runner or subprocess.run
+    inventory = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution = resolve_task_namespace_from_inventory(task_id, inventory)
+    intent_run_id = v2_intent_run_id(task_id)
+    result_run_id = v2_result_run_id(task_id)
+    intent_tag = f"wordstat-{intent_run_id}"
+    result_tag = f"wordstat-{result_run_id}"
+    if resolution.get("status") == "absent_from_complete_inventory":
+        raise RuntimeError("task result cannot be staged before its paid-attempt marker")
+    if (
+        resolution.get("status") != "v2_payload_validation_required"
+        or resolution.get("intent_tags") != [intent_tag]
+        or resolution.get("result_tags") not in ([], [result_tag])
+    ):
+        raise RuntimeError(
+            f"V2 task namespace is not uniquely verified for result staging: "
+            f"{resolution.get('status')}"
+        )
+
+    marker_name = f"wordstat-task-{task_id}.intent.json"
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-stage-owner-") as directory:
+        marker = _verify_intent_for_ledger_run_id(
+            repo, task_id, intent_run_id, Path(directory) / "intent", command_runner,
+            expected_asset_identities=_inventory_asset_identities(
+                inventory, intent_tag,
+                {marker_name, f"{marker_name}.manifest.json"},
+            ),
+        )
+        intent_payload = json.loads(marker.read_text(encoding="utf-8"))
+    owner_token = _require_task_owner_token(
+        repo, task_id, owner_token, "result staging",
+    )
+    if intent_payload.get("owner_token") != owner_token:
+        raise RuntimeError(f"V2 task intent owner token mismatch for {task_id}; refusing result staging")
+    provenance = intent_payload["provenance"]
+    canonical_name = f"wordstat-task-{task_id}.csv"
+    binding_name = _result_binding_name(task_id)
+    source_bytes = source.read_bytes()
+    if not source_bytes:
+        raise ValueError("task result must be a non-empty existing file")
+    digest = hashlib.sha256(source_bytes).hexdigest()
+    binding = build_v2_result_binding_payload(task_id, source_bytes, provenance)
+
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-task-stage-") as directory:
+        root = Path(directory)
+        canonical = root / canonical_name
+        canonical.write_bytes(source_bytes)
+        if (
+            canonical.stat().st_size != len(source_bytes)
+            or hashlib.sha256(canonical.read_bytes()).hexdigest() != digest
+        ):
+            raise RuntimeError("V2 task result staging snapshot failed byte verification")
+        # Re-read the owner marker immediately before publishing result bytes.
+        with tempfile.TemporaryDirectory(prefix="wordstat-v2-stage-owner-recheck-") as owner_dir:
+            owner_marker = _verify_intent_for_ledger_run_id(
+                repo, task_id, intent_run_id, Path(owner_dir) / "intent", command_runner,
+            )
+            owner_payload = json.loads(owner_marker.read_text(encoding="utf-8"))
+        if owner_payload != intent_payload or owner_payload.get("owner_token") != owner_token:
+            raise RuntimeError(f"V2 task intent owner changed before result publication for {task_id}")
+        manifest = upload_partition(
+            repo, result_run_id, canonical, runner=command_runner,
+            allowed_additional_assets={binding_name},
+        )
+        result_assets = _asset_names(repo, result_tag, command_runner)
+        if result_assets is None:
+            raise RuntimeError("V2 task result Release disappeared before binding publication")
+        if binding_name not in result_assets:
+            binding_path = root / binding_name
+            binding_path.write_text(
+                json.dumps(binding, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            _run(
+                ["gh", "release", "upload", result_tag, str(binding_path), "--repo", repo],
+                command_runner,
+            )
+        verify_dir = root / "binding-readback"
+        _run(
+            ["gh", "release", "download", result_tag, "--repo", repo,
+             "--pattern", binding_name, "--dir", str(verify_dir)],
+            command_runner,
+        )
+        remote_binding_path = verify_dir / binding_name
+        if not remote_binding_path.is_file() or remote_binding_path.is_symlink():
+            raise RuntimeError("V2 task result binding could not be read back")
+        remote_binding = json.loads(remote_binding_path.read_text(encoding="utf-8"))
+        if remote_binding != binding:
+            raise RuntimeError("Immutable V2 task result binding conflicts with local result")
+
+    expected_assets = {
+        canonical_name, f"{canonical_name}.manifest.json", binding_name,
+    }
+    if _asset_names(repo, result_tag, command_runner) != expected_assets:
+        raise RuntimeError(f"V2 task result Release inventory is incomplete or unexpected for {task_id}")
+    inspected = inspect_v2_task_recovery(repo, task_id, runner=command_runner)
+    if (
+        inspected.get("status") != "verified_result_restorable"
+        or inspected.get("csv_sha256") != digest
+        or inspected.get("binding_sha256") != binding["binding_sha256"]
+    ):
+        raise RuntimeError(
+            f"V2 task result failed final recovery verification for {task_id}: "
+            f"{inspected.get('status')}"
+        )
+    return {
+        "task_id": task_id,
+        "file": canonical_name,
+        "size_bytes": len(source_bytes),
+        "sha256": digest,
+        "namespace": "v2",
+        "storage_locator": f"github-release://{result_tag}/{canonical_name}",
+        "provenance": provenance,
+        "binding_sha256": binding["binding_sha256"],
+        "manifest": manifest,
+    }
 
 
 def stage_task_result(
@@ -510,14 +733,16 @@ def _read_verified_ledger(
         if len(names) > 1000:
             raise RuntimeError(f"task request ledger Release exceeds the 1,000 asset limit for task {task_id}")
         intent_name = f"wordstat-task-{task_id}.intent.json"
+        intent_manifest_name = f"{intent_name}.manifest.json"
         event_names = {name for name in names if name.startswith("request-") and name.endswith(".json")}
         checkpoint_names = {name for name in names if name.startswith("ledger-checkpoint-") and name.endswith(".json")}
         if event_names and not checkpoint_names and any(
             re.fullmatch(r"request-[A-Za-z0-9-]{1,80}\.json", name)
+            and not re.fullmatch(r"request-event-\d{8}\.json", name)
             for name in event_names
         ):
             raise RuntimeError(f"Uncheckpointed legacy API request events for task {task_id}")
-        if names != ({intent_name} | event_names | checkpoint_names):
+        if names != ({intent_name, intent_manifest_name} | event_names | checkpoint_names):
             raise RuntimeError(f"unexpected asset in task request ledger Release for task {task_id}")
         events = {}
         checkpoints = {}
@@ -534,7 +759,7 @@ def _read_verified_ledger(
                     or payload.get("task_id") != task_id
                     or not isinstance(payload.get("request_id"), str)
                     or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", payload["request_id"])
-                    or (legacy_match and payload.get("request_id") != legacy_match.group(1))
+                    or (legacy_match and not sequence_match and payload.get("request_id") != legacy_match.group(1))
                     or (sequence_match and int(sequence_match.group(1)) != payload.get("sequence"))
                     or type(payload.get("sequence")) is not int or payload["sequence"] < 1
                     or not isinstance(payload.get("service"), str) or not payload["service"].strip()
@@ -921,7 +1146,8 @@ def _restore_v2_task_result_with_status(
             raise RuntimeError("V2 task intent Release disappeared during restoration")
         inventory_after = fetch_task_release_inventory(repo, runner=command_runner)
         if inventory_after != inventory_before:
-            raise RuntimeError("Task Release inventory changed during V2 res        target = destination / csv_name
+            raise RuntimeError("Task Release inventory changed during V2 restoration")
+        target = destination / csv_name
         if target.is_symlink():
             raise RuntimeError("Refusing to overwrite symlinked V2 task result")
 
@@ -1284,9 +1510,13 @@ def _verified_ledger_head(
         repo, task_id, runner, intent_run_id=intent_run_id,
     )
 
-def _reconcile_task_request_anchor(repo: str, task_id: str, runner) -> dict | None:
-    """Reconcile a verified ledger-ahead crash, but never roll back an anchor."""
-    sequence, event_hash = _verified_ledger_head(repo, task_id, runner)
+def _reconcile_task_request_anchor(
+    repo: str, task_id: str, runner, *, intent_run_id: str | None = None,
+) -> dict | None:
+    """Reconcile a verified ledger-ahead crash in one explicit intent namespace."""
+    sequence, event_hash = _verified_ledger_head(
+        repo, task_id, runner, intent_run_id=intent_run_id,
+    )
     try:
         verify_task_request_anchor(repo, task_id, sequence, event_hash, runner=runner)
     except RuntimeError as exc:
@@ -1297,7 +1527,9 @@ def _reconcile_task_request_anchor(repo: str, task_id: str, runner) -> dict | No
             anchors_sequence = _anchor_sequence(repo, task_id, runner)
             if anchors_sequence < sequence:
                 for seq in range(anchors_sequence + 1, sequence + 1):
-                    digest = event_hash if seq == sequence else _event_hash_at(repo, task_id, seq, runner)
+                    digest = event_hash if seq == sequence else _event_hash_at(
+                        repo, task_id, seq, runner, intent_run_id=intent_run_id,
+                    )
                     record_task_request_anchor(repo, task_id, seq, digest, runner=runner)
                 return verify_task_request_anchor(repo, task_id, sequence, event_hash, runner=runner)
         raise
@@ -1330,6 +1562,138 @@ def _event_hash_at(
                 or payload.get("checkpoint_hash") != _canonical_digest(body)):
             raise RuntimeError(f"Invalid checkpoint while reconciling anchor for {task_id}")
         return events_hash_from_checkpoint(payload)
+
+def record_v2_task_request_event(
+    repo: str, task_id: str, request_id: str, requested_at: float,
+    service: str = "yandex_wordstat", runner=None, *,
+    owner_token: str | None = None,
+) -> dict:
+    """Reserve one V2 API request and verify its independent anchor before HTTP.
+
+    The caller must invoke the provider only after this function returns.
+    Reusing an existing reservation is always blocked because the prior
+    process may have reached the provider before crashing.
+    """
+    _validate_task_id(task_id)
+    if not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,80}", request_id):
+        raise ValueError("request_id contains unsupported characters")
+    if not isinstance(service, str) or not service.strip():
+        raise ValueError("service must be a non-empty string")
+    if isinstance(requested_at, bool) or not isinstance(requested_at, (int, float)) or not math.isfinite(float(requested_at)):
+        raise ValueError("requested_at must be a finite number")
+    from scripts.storage.task_release_inventory import fetch_task_release_inventory
+    from scripts.storage.task_release_namespace import (
+        resolve_task_namespace_from_inventory, v2_intent_run_id,
+    )
+
+    command_runner = runner or subprocess.run
+    run_id = v2_intent_run_id(task_id)
+    tag = f"wordstat-{run_id}"
+    inventory = fetch_task_release_inventory(repo, runner=command_runner)
+    resolution = resolve_task_namespace_from_inventory(task_id, inventory)
+    if resolution.get("status") == "absent_from_complete_inventory":
+        raise RuntimeError("cannot record a V2 API request before the task intent marker")
+    if (
+        resolution.get("status") != "v2_payload_validation_required"
+        or resolution.get("intent_tags") != [tag]
+    ):
+        raise RuntimeError(
+            f"V2 task namespace is not uniquely verified for request reservation: "
+            f"{resolution.get('status')}"
+        )
+    with tempfile.TemporaryDirectory(prefix="wordstat-v2-owner-check-") as directory:
+        marker = _verify_intent_for_ledger_run_id(
+            repo, task_id, run_id, Path(directory) / "intent", command_runner,
+            expected_asset_identities=_inventory_asset_identities(
+                inventory, tag,
+                {
+                    f"wordstat-task-{task_id}.intent.json",
+                    f"wordstat-task-{task_id}.intent.json.manifest.json",
+                },
+            ),
+        )
+        intent_payload = json.loads(marker.read_text(encoding="utf-8"))
+    owner_token = _require_task_owner_token(
+        repo, task_id, owner_token, "request reservation",
+    )
+    if intent_payload.get("owner_token") != owner_token:
+        raise RuntimeError(f"V2 task intent owner token mismatch for {task_id}; refusing request reservation")
+
+    current_assets = _asset_names(repo, tag, command_runner)
+    if current_assets is None:
+        raise RuntimeError("cannot record a V2 API request before its intent marker")
+    events = _read_verified_ledger(
+        repo, task_id, command_runner, intent_run_id=run_id,
+    )
+    _reconcile_task_request_anchor(
+        repo, task_id, command_runner, intent_run_id=run_id,
+    )
+    normalized = {
+        "request_id": request_id,
+        "service": service,
+        "requested_at": float(requested_at),
+    }
+    existing = next((event for event in events if event["request_id"] == request_id), None)
+    if existing is not None:
+        if existing != normalized:
+            raise RuntimeError(f"Conflicting durable API request event: {request_id}")
+        raise RuntimeError(
+            f"V2 API request reservation already exists for task {task_id}: {request_id}; "
+            "refusing to authorize a duplicate or ambiguous HTTP attempt"
+        )
+    _ensure_request_ledger_capacity(len(current_assets))
+    sequence = len(events) + 1
+    previous_hash = "0" * 64
+    if events:
+        previous_hash = _read_verified_ledger_hash(
+            repo, task_id, command_runner, intent_run_id=run_id,
+        )
+    body = {
+        "schema_version": _LEDGER_EVENT_SCHEMA,
+        "task_id": task_id,
+        "sequence": sequence,
+        "request_id": request_id,
+        "service": service,
+        "requested_at": float(requested_at),
+        "previous_event_hash": previous_hash,
+    }
+    event = {**body, "event_hash": _canonical_digest(body)}
+    _upload_ledger_asset(repo, tag, _request_event_name(sequence), event, command_runner)
+    checkpoint_body = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "sequence": sequence,
+        "event_hash": event["event_hash"],
+    }
+    checkpoint = {
+        **checkpoint_body,
+        "checkpoint_hash": _canonical_digest(checkpoint_body),
+    }
+    _upload_ledger_asset(
+        repo, tag, _checkpoint_name(sequence), checkpoint, command_runner,
+    )
+    record_task_request_anchor(
+        repo, task_id, sequence, event["event_hash"], runner=command_runner,
+    )
+    verified_events = _read_verified_ledger_raw(
+        repo, task_id, command_runner, intent_run_id=run_id,
+    )
+    binding = _inspect_v2_ledger_anchor_binding(repo, task_id, command_runner)
+    if (
+        len(verified_events) != sequence
+        or verified_events[-1].get("event_hash") != event["event_hash"]
+        or binding.get("status") != "matched"
+    ):
+        raise RuntimeError(
+            f"V2 request reservation or independent anchor failed final verification for {task_id}"
+        )
+    return {
+        **normalized,
+        "sequence": sequence,
+        "event_hash": event["event_hash"],
+        "namespace": "v2",
+    }
+
 
 def record_task_request_event(repo: str, task_id: str, request_id: str, requested_at: float,
                               service: str = "yandex_wordstat", runner=None, *,
@@ -1431,12 +1795,27 @@ def restore_task_request_events(repo: str, task_id: str, runner=None) -> list[di
     resolution = resolve_task_namespace_from_inventory(task_id, inventory)
     status = resolution.get("status")
     if status == "v2_payload_validation_required":
-        inspected = inspect_v2_task_recovery(repo, task_id, runner=command_runner)
-        if inspected.get("status") != "verified_result_restorable":
+        # Request history is needed even when a paid attempt has not yet
+        # produced a CSV. Read it only after its complete event/checkpoint
+        # chain matches the independent anchors; never repair or authorize HTTP
+        # from this restore path.
+        ledger_anchor = _inspect_v2_ledger_anchor_binding(
+            repo, task_id, command_runner,
+        )
+        if ledger_anchor.get("status") != "matched":
             raise RuntimeError(
-                f"V2 task request history is not safely restorable: {inspected.get('status')}"
+                f"V2 task request history is not safely restorable: "
+                f"{ledger_anchor.get('status')}"
             )
-        events = _read_verified_v2_ledger_raw(repo, task_id, command_runner)
+        raw_events = _read_verified_v2_ledger_raw(repo, task_id, command_runner)
+        events = [
+            {
+                "request_id": event["request_id"],
+                "service": event["service"],
+                "requested_at": float(event["requested_at"]),
+            }
+            for event in raw_events
+        ]
         return sorted(events, key=lambda event: (event["requested_at"], event["request_id"]))
     if status not in {"legacy_payload_validation_required", "absent_from_complete_inventory"}:
         raise RuntimeError(
@@ -1459,6 +1838,11 @@ def restore_task_result(
     resolution = resolve_task_namespace_from_inventory(task_id, inventory)
     namespace_status = resolution.get("status")
     if namespace_status == "v2_payload_validation_required":
+        if resolution.get("result_tags") == []:
+            raise TaskAttemptInProgressError(
+                f"task {task_id} has a V2 paid-attempt intent but no durable result; "
+                "automatic recollection is blocked"
+            )
         return restore_v2_task_result(
             repo, task_id, destination_dir, runner=command_runner
         )

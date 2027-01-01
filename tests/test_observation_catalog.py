@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
-from scripts.storage.observation_catalog import (\n    backfill_lineage_observation_index, ensure_catalog_schema,\n    register_partition, verify_lineage_observation_index,\n)\nfrom scripts.storage.partitioned_wordstat import export_run_partition
+from scripts.storage.observation_catalog import (
+    backfill_lineage_observation_index, ensure_catalog_schema,
+    register_partition, verify_lineage_observation_index,
+)
+from scripts.storage.partitioned_wordstat import export_run_partition
 
 
 class ObservationCatalogTests(unittest.TestCase):
@@ -228,6 +233,8 @@ class ObservationCatalogTests(unittest.TestCase):
             "INSERT INTO semantic_expansion_lineage VALUES ('task-1', ?, 'obs-1', ?)",
             (keyword_id, run_id),
         )
+        # The backfill API deliberately requires a quiescent connection.
+        self.db.commit()
 
     def _write_verified_partition_fixture(self, root: Path, *, keyword_id="KW-1", region_id="225"):
         source = root / "source.sqlite"
@@ -291,6 +298,7 @@ class ObservationCatalogTests(unittest.TestCase):
                     partition_dir = self._write_verified_partition_fixture(
                         Path(directory), keyword_id=keyword_id, region_id=region_id
                     )
+                    db.commit()
                     with self.assertRaisesRegex(RuntimeError, "provenance_mismatches=1"):
                         backfill_lineage_observation_index(
                             db, partition_dir,

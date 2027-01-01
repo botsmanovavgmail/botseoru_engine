@@ -13,17 +13,17 @@ from typing import Callable
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 
-from common.config import DEFAULT_DB_PATH, DEFAULT_REGION_ID, DEFAULT_PHRASES_PER_TOPIC  # noqa: E402
+from common.config import DEFAULT_DB_PATH, DEFAULT_REGION_ID, DEFAULT_PHRASES_PER_TOPIC, canonical_region_id  # noqa: E402
 from common.database import initialize_database  # noqa: E402
 from common.rate_limit import restore_api_request_events  # noqa: E402
 from scripts.storage.task_errors import TaskInfrastructureError  # noqa: E402
 from scripts.storage.task_recovery import _validate_task_csv, task_collection_run_id  # noqa: E402
 from scripts.storage.task_result_store import (  # noqa: E402
-    mark_task_attempt_started,
-    record_task_request_event,
+    mark_v2_task_attempt_started,
+    record_v2_task_request_event,
     restore_task_request_events,
     restore_task_result,
-    stage_task_result,
+    stage_v2_task_result,
     TaskAttemptInProgressError,
 )
 
@@ -100,9 +100,17 @@ def process_wordstat_collection(
                 return
             try:
                 if runner is None:
-                    intent = mark_task_attempt_started(repo, stable_task_id)
+                    intent = mark_v2_task_attempt_started(repo, stable_task_id, provenance={
+                        "region_id": canonical_region_id(str(region_id)),
+                        "collected_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "source_file": f"wordstat-task-{stable_task_id}.csv",
+                    })
                 else:
-                    intent = mark_task_attempt_started(repo, stable_task_id, runner=runner)
+                    intent = mark_v2_task_attempt_started(repo, stable_task_id, runner=runner, provenance={
+                        "region_id": canonical_region_id(str(region_id)),
+                        "collected_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "source_file": f"wordstat-task-{stable_task_id}.csv",
+                    })
                 task_owner_token = intent.get("owner_token")
                 if not isinstance(task_owner_token, str) or len(task_owner_token) != 32:
                     raise RuntimeError("durable task intent did not return its owner token")
@@ -116,7 +124,7 @@ def process_wordstat_collection(
             try:
                 if not marker_written or not isinstance(task_owner_token, str):
                     raise RuntimeError("request reservation attempted without this worker owning the task intent")
-                record_task_request_event(
+                record_v2_task_request_event(
                     repo, stable_task_id, request_id, requested_at,
                     runner=runner, owner_token=task_owner_token,
                 )
@@ -152,9 +160,9 @@ def process_wordstat_collection(
             if not marker_written or not isinstance(task_owner_token, str):
                 raise RuntimeError("result staging attempted without this worker owning the task intent")
             if runner is None:
-                stage_task_result(repo, stable_task_id, local_csv, owner_token=task_owner_token)
+                stage_v2_task_result(repo, stable_task_id, local_csv, owner_token=task_owner_token)
             else:
-                stage_task_result(
+                stage_v2_task_result(
                     repo, stable_task_id, local_csv, runner=runner,
                     owner_token=task_owner_token,
                 )

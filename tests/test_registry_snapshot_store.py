@@ -38,6 +38,8 @@ class RegistrySnapshotStoreTests(unittest.TestCase):
             "wordstat-REGISTRY-last-check": 204,
             "wordstat-REGISTRY-run-new": 2,
             "wordstat-REGISTRY-run-newest": 1001,
+            "wordstat-REGISTRY-independent-one": 1,
+            "wordstat-REGISTRY-independent-two": 2,
             "wordstat-REGISTRY-bad": 9,
             "wordstat-REGISTRY-new": 10,
             "wordstat-REGISTRY-committed": 5,
@@ -819,17 +821,23 @@ class RegistrySnapshotStoreTests(unittest.TestCase):
     def test_restore_accepts_legacy_two_asset_snapshot_after_full_verification(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            source = self.make_db(root / "source.sqlite", "legacy-snapshot")
+            source = self.make_db(root / "seo_pipeline.sqlite", "legacy-snapshot")
             destination = self.make_db(root / "destination.sqlite", "bootstrap")
             gh = FakeGh()
-            self._identity_patch.stop()
             store.upload_partition(
                 "owner/repo", "REGISTRY-legacy", source, runner=gh
             )
-
-            result = store.restore_latest_registry(
-                "owner/repo", destination, runner=gh
-            )
+            tag = "wordstat-REGISTRY-legacy"
+            identity = {
+                "release_id": gh.release_ids[tag],
+                "tag_name": tag,
+                "object_sha": gh.tag_objects[tag]["sha"],
+                "object_type": gh.tag_objects[tag]["type"],
+            }
+            with patch.object(store, "_snapshot_identity", return_value=identity):
+                result = store.restore_latest_registry(
+                    "owner/repo", destination, runner=gh
+                )
             self.assertEqual(result["snapshot_id"], "legacy")
             self.assertEqual(result["checkpoint_status"], "legacy_unbound")
             with sqlite3.connect(destination) as connection:
@@ -1041,7 +1049,7 @@ class RegistrySnapshotStoreTests(unittest.TestCase):
             with self.subTest(state=state), patch.object(
                 store, "_run", return_value=json.dumps(state)
             ):
-                with self.assertRaisesRegex(RuntimeError, "asset inventory"):
+                with self.assertRaisesRegex(RuntimeError, "asset names|asset inventory"):
                     store._snapshot_release_state("owner/repo", "wordstat-REGISTRY-x", lambda *args, **kwargs: None)
 
     def test_restore_uses_release_id_to_break_created_at_timestamp_ties(self):

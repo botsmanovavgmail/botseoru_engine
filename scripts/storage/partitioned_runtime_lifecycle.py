@@ -345,80 +345,6 @@ def import_task_batch_and_publish_snapshot(
         )
         parent_snapshot_id = runtime["snapshot_id"]
 
-        # Rehydrate the authoritative queue journal into the isolated registry
-        # before importing partitions. This carries the worker-created batch
-        # claim and all earlier queue transitions into the exact child snapshot.
-        regions = {str(item["region_id"]) for item in descriptors.values()}
-        if len(regions) != 1:
-            raise RuntimeError("verified batch task results span multiple regions")
-        region_id = next(iter(regions))
-        stream_id = f"semantic-expansion-region-{region_id}"
-        from scripts.storage.task_run_catalog import (
-            _apply_queue_event,
-            _verify_lineage_before_success_transition,
-            ensure_batch_task_schema,
-        )
-        from scripts.storage.queue_journal_release_store import read_queue_events
-        from scripts.storage.queue_journal_cursor_store import replay_queue_events
-        ensure_batch_task_schema(workspace.database)
-        queue_events = read_queue_events(repo, stream_id, runner=runner)
-        # This lifecycle publishes the imported child snapshot before the
-        # worker journals task success. Refuse to replay a batch whose outcome
-        # or finalization events are already durable: those transitions require
-        # child lineage to exist in the restored parent snapshot, and replaying
-        # them here would otherwise fail part-way through the event suffix.
-        batch_events = [
-            event for event in queue_events
-            if isinstance(event.get("payload"), dict)
-            and event["payload"].get("batch_run_id") == batch_run_id
-        ]
-        created_events = [
-            event for event in batch_events
-            if event.get("event_type") == "batch_created"
-        ]
-        premature_transitions = [
-            event for event in batch_events
-            if event.get("event_type") in {"task_outcome_recorded", "batch_finalized"}
-        ]
-        if (
-            len(created_events) != 1
-            or created_events[0].get("payload", {}).get("task_ids") != normalized_ids
-            or premature_transitions
-        ):
-            raise RuntimeError(
-                "batch journal is not in the pre-import state: expected exactly one "
-                "matching batch_created event and no task outcome/finalization events; "
-                "retain durable task CSVs and recover the existing batch without recollection"
-            )
-        replay_result = replay_queue_events(
-            workspace.database,
-            stream_id,
-            queue_events,
-            _apply_queue_event,
-            transaction_guard=_verify_lineage_before_success_transition,
-        )
-        connection = sqlite3.connect(workspace.database, timeout=30)
-        try:
-            batch = connection.execute(
-                "SELECT stage, status FROM pipeline_runs WHERE run_id=?",
-                (batch_run_id,),
-            ).fetchone()
-            associations = {
-                row[0] for row in connection.execute(
-                    "SELECT task_id FROM semantic_expansion_batch_tasks WHERE batch_run_id=?",
-                    (batch_run_id,),
-                ).fetchall()
-            }
-            if (
-                batch is None or batch[0] != "semantic_expansion_batch"
-                or batch[1] != "running" or associations != set(normalized_ids)
-            ):
-                raise RuntimeError(
-                    "replayed queue journal does not contain the exact running batch/task set"
-                )
-        finally:
-            connection.close()
-
         connection = sqlite3.connect(workspace.database, timeout=30)
         try:
             imports = []
@@ -457,6 +383,93 @@ def import_task_batch_and_publish_snapshot(
             connection.commit()
         finally:
             connection.close()
+
+        # Rehydrate the authoritative queue journal only after every task
+        # partition and child lineage has been imported. A crash may leave
+        # success transitions durable before the corresponding child snapshot;
+        # replaying them before import would fail the lineage guard.
+        regions = {str(item["region_id"]) for item in descriptors.values()}
+        if len(regions) != 1:
+            raise RuntimeError("verified batch task results span multiple regions")
+        region_id = next(iter(regions))
+        stream_id = f"semantic-expansion-region-{region_id}"
+        from scripts.storage.task_run_catalog import (
+            _apply_queue_event,
+            _verify_lineage_before_success_transition,
+            ensure_batch_task_schema,
+        )
+        from scripts.storage.queue_journal_release_store import read_queue_events
+        from scripts.storage.queue_journal_cursor_store import replay_queue_events
+        ensure_batch_task_schema(workspace.database)
+        queue_events = read_queue_events(repo, stream_id, runner=runner)
+        # The durable journal may already contain one or more task outcomes
+        # from a prior interrupted activation. They are replayed only now,
+        # after all corresponding child runs and partitions have been restored.
+        # Keep the batch claim exact; replay itself validates every transition,
+        # event-chain precondition and successful-child lineage.
+        batch_events = [
+            event for event in queue_events
+            if isinstance(event.get("payload"), dict)
+            and event["payload"].get("batch_run_id") == batch_run_id
+        ]
+        created_events = [
+            event for event in batch_events
+            if event.get("event_type") == "batch_created"
+        ]
+        if (
+            len(created_events) != 1
+            or created_events[0].get("payload", {}).get("task_ids") != normalized_ids
+        ):
+            raise RuntimeError(
+                "batch journal does not contain exactly one matching batch_created event; "
+                "retain durable task CSVs and recover the existing batch without recollection"
+            )
+        replay_result = replay_queue_events(
+            workspace.database,
+            stream_id,
+            queue_events,
+            _apply_queue_event,
+            transaction_guard=_verify_lineage_before_success_transition,
+        )
+        connection = sqlite3.connect(workspace.database, timeout=30)
+        try:
+            batch = connection.execute(
+                "SELECT stage, status FROM pipeline_runs WHERE run_id=?",
+                (batch_run_id,),
+            ).fetchone()
+            associations = {
+                row[0] for row in connection.execute(
+                    "SELECT task_id FROM semantic_expansion_batch_tasks WHERE batch_run_id=?",
+                    (batch_run_id,),
+                ).fetchall()
+            }
+            if (
+                batch is None or batch[0] != "semantic_expansion_batch"
+                or associations != set(normalized_ids)
+            ):
+                raise RuntimeError(
+                    "replayed queue journal does not contain the exact batch/task set"
+                )
+            replayed_status = batch[1]
+            expected_outcomes = {
+                row[0]: row[1] for row in connection.execute(
+                    "SELECT task_id, outcome FROM semantic_expansion_batch_tasks "
+                    "WHERE batch_run_id=?", (batch_run_id,),
+                ).fetchall()
+            }
+        finally:
+            connection.close()
+        if replayed_status != "running":
+            from scripts.storage.batch_terminal_verifier import inspect_batch_terminal_state
+            terminal = inspect_batch_terminal_state(
+                workspace.database, batch_run_id, normalized_ids, queue_events,
+                expected_outcomes=expected_outcomes,
+            )
+            if terminal.get("status") != "already_finalized_verified":
+                raise RuntimeError(
+                    "replayed batch is terminal but its journal state is not independently verified: "
+                    f"{terminal.get('reason', terminal.get('status'))}"
+                )
 
         # Recheck durable task evidence after all partition imports and
         # before committing the one batch registry snapshot.
@@ -590,13 +603,43 @@ def activate_published_batch_snapshot(
                 "SELECT stage, status FROM pipeline_runs WHERE run_id=?",
                 (batch_run_id,),
             ).fetchone()
-            if batch is None or batch[0] != "semantic_expansion_batch" or batch[1] != "running":
+            if batch is None or batch[0] != "semantic_expansion_batch":
                 raise RuntimeError(
-                    "published batch snapshot does not contain the active batch journal; "
+                    "published batch snapshot does not contain the expected batch journal; "
                     "refusing to overwrite the worker registry"
+                )
+            batch_status = batch[1]
+            batch_tasks = {
+                row[0]: row[1] for row in probe_connection.execute(
+                    "SELECT task_id, outcome FROM semantic_expansion_batch_tasks "
+                    "WHERE batch_run_id=?", (batch_run_id,),
+                ).fetchall()
+            }
+            if set(batch_tasks) != set(normalized_ids):
+                raise RuntimeError(
+                    "published batch snapshot has a different task association set"
                 )
         finally:
             probe_connection.close()
+
+        if batch_status != "running":
+            from scripts.storage.batch_terminal_verifier import inspect_batch_terminal_state
+            from scripts.storage.queue_journal_release_store import read_queue_events
+            from scripts.storage.task_run_catalog import _task_region_id
+            regions = {_task_region_id(probe, task_id) for task_id in normalized_ids}
+            if len(regions) != 1:
+                raise RuntimeError("batch task set spans multiple queue regions")
+            events = read_queue_events(
+                repo, f"semantic-expansion-region-{next(iter(regions))}", runner=runner,
+            )
+            terminal = inspect_batch_terminal_state(
+                probe, batch_run_id, normalized_ids, events,
+                expected_outcomes=batch_tasks,
+            )
+            if terminal.get("status") != "already_finalized_verified":
+                raise RuntimeError(
+                    "terminal batch snapshot is not independently verified; refusing activation"
+                )
 
     runtime = restore_partitioned_runtime(
         repo, database, partition_dir, runner=runner,
@@ -647,5 +690,6 @@ def activate_published_batch_snapshot(
         "partition_dir": str(Path(partition_dir).resolve(strict=True)),
         "task_count": len(verified_tasks),
         "tasks": verified_tasks,
-        "task_success_journaling_authorized": True,
+        "task_success_journaling_authorized": batch_status == "running",
+        "already_finalized_verified": batch_status != "running",
     }

@@ -36,6 +36,7 @@ def process_task_batch(
     import_result: Callable,
     pause_on_error: Callable[[Exception], bool] | None = None,
     preflight_restore: Callable[[list[dict]], object] | None = None,
+    repo: str = "Metallianoru/scripts",
 ) -> dict:
     """Process selected tasks independently and persist every outcome.
 
@@ -52,7 +53,7 @@ def process_task_batch(
     # result recovery and idempotent ledger verification.
     if preflight_restore is not None:
         preflight_restore(tasks)
-    create_batch_run(db_path, batch_run_id, task_ids)
+    create_batch_run(db_path, batch_run_id, task_ids, repo=repo)
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
     items: list[dict] = []
@@ -99,7 +100,7 @@ def process_task_batch(
                 # The child import and both registry state changes are committed
                 # together; a crash cannot leave the queue and batch ledger split.
                 record_batch_task_success(
-                    db_path, batch_run_id, current_task_id, outcome
+                    db_path, batch_run_id, current_task_id, outcome, repo=repo
                 )
             except Exception as exc:
                 raise BatchCatalogError(str(exc)) from exc
@@ -123,7 +124,7 @@ def process_task_batch(
         except TaskInfrastructureError as exc:
             # Storage/import failures are not task-level failures. Stop before
             # any later task can trigger another paid Wordstat request.
-            update_batch_task_outcome(db_path, batch_run_id, task_id, "pending")
+            update_batch_task_outcome(db_path, batch_run_id, task_id, "pending", repo=repo)
             items.append({
                 "task_id": task_id, "status": "pending", "error": str(exc),
             })
@@ -131,13 +132,13 @@ def process_task_batch(
             break
         except Exception as exc:
             if pause_on_error is not None and pause_on_error(exc):
-                update_batch_task_outcome(db_path, batch_run_id, task_id, "pending")
+                update_batch_task_outcome(db_path, batch_run_id, task_id, "pending", repo=repo)
                 items.append({
                     "task_id": task_id, "status": "pending", "error": str(exc),
                 })
                 paused = True
                 break
-            record_batch_task_failure(db_path, batch_run_id, task_id, str(exc))
+            record_batch_task_failure(db_path, batch_run_id, task_id, str(exc), repo=repo)
             items.append({
                 "task_id": task_id, "status": "failed", "error": str(exc),
             })
@@ -145,7 +146,7 @@ def process_task_batch(
     if paused:
         # Unvisited rows were inserted as pending when the parent batch began.
         pass
-    summary = finalize_batch_run(db_path, batch_run_id)
+    summary = finalize_batch_run(db_path, batch_run_id, repo=repo)
     return {
         **summary,
         "items": items,
@@ -165,6 +166,7 @@ def prepare_partitioned_task_batch_results(
     collect_result: Callable,
     stage_result: Callable,
     preflight_restore: Callable[[list[dict]], object],
+    repo: str = "Metallianoru/scripts",
 ) -> dict:
     """Restore/collect and durably stage every task before a separate batch import.
 
@@ -182,7 +184,7 @@ def prepare_partitioned_task_batch_results(
     # Request history is restored for the whole selected set before any task
     # can make a paid request.
     preflight_restore(tasks)
-    create_batch_run(db_path, batch_run_id, task_ids)
+    create_batch_run(db_path, batch_run_id, task_ids, repo=repo)
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
 
@@ -226,7 +228,7 @@ def prepare_partitioned_task_batch_results(
             })
         except Exception as exc:
             try:
-                update_batch_task_outcome(db_path, batch_run_id, task_id, "pending")
+                update_batch_task_outcome(db_path, batch_run_id, task_id, "pending", repo=repo)
             except Exception as catalog_exc:
                 raise BatchCatalogError(
                     f"could not preserve pending state for {task_id}: {catalog_exc}"
@@ -307,6 +309,27 @@ def activate_and_finalize_partitioned_task_batch(
     if activation.get("status") != "active_runtime_verified":
         raise RuntimeError("active registry/partition handoff did not verify")
 
+    # A retry may restore a child snapshot whose batch was already finalized
+    # before the previous worker stopped. The activation layer independently
+    # verifies that terminal journal state; do not append duplicate outcomes.
+    if activation.get("already_finalized_verified") is True:
+        finalized = finalize_batch_run(db_path, batch_run_id, repo=repo)
+        if finalized.get("status") != "succeeded":
+            raise RuntimeError(
+                "previously finalized batch is verified but is not succeeded"
+            )
+        return {
+            "status": "succeeded",
+            "snapshot_id": snapshot_id,
+            "activation": activation,
+            "task_outcomes": [],
+            "batch": finalized,
+            "idempotent_terminal_retry": True,
+        }
+
+    if activation.get("task_success_journaling_authorized") is not True:
+        raise RuntimeError("active snapshot does not authorize new task success events")
+
     outcomes = []
     for item in items:
         task_id = item["task_id"]
@@ -318,7 +341,7 @@ def activate_and_finalize_partitioned_task_batch(
         else:
             raise ValueError(f"unsupported prepared task source for {task_id}")
         task_run_id = record_batch_task_success(
-            db_path, batch_run_id, task_id, outcome,
+            db_path, batch_run_id, task_id, outcome, repo=repo,
         )
         outcomes.append({
             "task_id": task_id,

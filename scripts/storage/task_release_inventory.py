@@ -14,13 +14,13 @@ from typing import Callable
 
 from scripts.storage.task_release_namespace import classify_legacy_tag
 
-_TASK_PREFIX = "wordstat-TASK-"
-_V2_INTENT = re.compile(r"^wordstat-TASK-V2-INTENT-([0-9a-f]{64})$")
-_V2_RESULT = re.compile(r"^wordstat-TASK-V2-RESULT-([0-9a-f]{64})$")
+_TASK_PREFIXES = ("wordstat-TASK-", "wordstat-TASKV2-")
+_V2_INTENT = re.compile(r"^wordstat-TASKV2-INTENT-([0-9a-f]{64})$")
+_V2_RESULT = re.compile(r"^wordstat-TASKV2-RESULT-([0-9a-f]{64})$")
 
 
 def _task_tag(tag: str) -> bool:
-    return isinstance(tag, str) and tag.startswith(_TASK_PREFIX)
+    return isinstance(tag, str) and tag.startswith(_TASK_PREFIXES)
 
 
 def classify_task_release_inventory(
@@ -253,7 +253,7 @@ def fetch_task_release_inventory(
     ).stdout
     refs_raw = runner(
         ["gh", "api", "--paginate", "--slurp",
-         f"repos/{repo}/git/matching-refs/tags/wordstat-TASK-"],
+         f"repos/{repo}/git/matching-refs/tags/wordstat-TASK"],
         check=True, capture_output=True, text=True,
     ).stdout
     try:

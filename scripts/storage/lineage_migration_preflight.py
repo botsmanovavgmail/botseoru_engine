@@ -230,9 +230,19 @@ def build_lineage_migration_preflight_report(
             partition_report["missing_required_runs"] = sorted(
                 set(required_runs) - manifest_runs
             )
-            expected_entries = {"manifest.json"} | {
+            lock_names = {
+                ".partition-manifest.lock.sqlite",
+                ".partition-manifest.lock.sqlite-wal",
+                ".partition-manifest.lock.sqlite-shm",
+                ".partition-manifest.lock.sqlite-journal",
+            }
+            expected_entries = {"manifest.json"} | lock_names | {
                 entry["file"] for entry in manifest["partitions"]
             }
+            for lock_name in lock_names:
+                lock_path = Path(partition_dir) / lock_name
+                if lock_path.exists() and (lock_path.is_symlink() or not lock_path.is_file()):
+                    raise RuntimeError("partition manifest lock path is unsafe")
             actual_entries = {path.name for path in Path(partition_dir).iterdir()}
             # Exact directory inventory matters: SQLite may consult adjacent
             # -wal/-shm/-journal files even when the main database checksum

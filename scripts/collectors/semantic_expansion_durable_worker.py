@@ -338,7 +338,7 @@ def process_pending_tasks_durable(
     # A crash can leave an imported child run linked to a still-pending parent
     # association. Repair every eligible running batch before selecting new work.
     from scripts.storage.task_run_catalog import reconcile_pending_batch_links
-    reconcile_pending_batch_links(database)
+    reconcile_pending_batch_links(database, repo=repo)
 
     # A batch with no imported child result may remain pending after its runner
     # dies. Release only claims whose exact GitHub workflow attempt is completed.
@@ -393,6 +393,7 @@ def process_pending_tasks_durable(
         collect_result=callbacks["collect_result"],
         stage_result=callbacks["stage_result"],
         import_result=callbacks["import_result"],
+        repo=repo,
     )
 
     with connect(database) as db:

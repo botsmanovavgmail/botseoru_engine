@@ -131,7 +131,7 @@ class LineageMigrationPreflightTests(unittest.TestCase):
                 storage_locator_for=lambda entry: "github-release://verified/" + entry["file"],
                 verified_at="2026-12-20T00:00:00Z",
             )
-            partition = next(directory.glob("*.sqlite"))
+            partition = next(path for path in directory.glob("*.sqlite") if path.name != ".partition-manifest.lock.sqlite")
             (directory / (partition.name + "-wal")).write_bytes(b"untrusted wal")
             report = build_lineage_migration_preflight_report(db, directory)
         self.assertFalse(report["ready"])

@@ -12,7 +12,7 @@ import re
 _TASK_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _LEGACY_PREFIX = "wordstat-TASK-"
-_V2_PREFIX = "wordstat-TASK-V2-"
+_V2_PREFIX = "wordstat-TASKV2-"
 
 
 def validate_task_id(task_id: str) -> None:
@@ -41,12 +41,12 @@ def legacy_result_run_id(task_id: str) -> str:
 
 def v2_intent_run_id(task_id: str) -> str:
     """Return the collision-free V2 intent run ID."""
-    return f"TASK-V2-INTENT-{task_id_digest(task_id)}"
+    return f"TASKV2-INTENT-{task_id_digest(task_id)}"
 
 
 def v2_result_run_id(task_id: str) -> str:
     """Return the collision-free V2 result run ID."""
-    return f"TASK-V2-RESULT-{task_id_digest(task_id)}"
+    return f"TASKV2-RESULT-{task_id_digest(task_id)}"
 
 
 def intent_tags(task_id: str) -> dict[str, str]:
@@ -161,7 +161,47 @@ def resolve_task_namespace_from_inventory(task_id: str, report: dict) -> dict:
             "task_id": task_id,
             "ambiguous_tags": sorted(tag for tag in ambiguous_legacy if isinstance(tag, str)),
         }
-    if inventory_status != "payload_validation_required":
+    if inventory_status == "blocked":
+        # A newly published V2 intent necessarily has no result yet. The
+        # complete inventory therefore reports a pending paid attempt as
+        # globally blocked; permit only that exact single-task transitional
+        # state so its owner can append the request reservation and later
+        # publish the result. Any unrelated blocker still blocks the gate.
+        blockers = [
+            item for item in report.get("legacy_and_v2_tasks", [])
+            if isinstance(item, dict) and (
+                item.get("status", "").endswith("without_intent")
+                or item.get("status", "").endswith("without_result")
+                or item.get("status", "").startswith("duplicate_")
+                or item.get("status", "").endswith("no_result")
+            )
+        ]
+        blockers_are_pending_v2 = bool(blockers) and all(
+            item.get("namespace") == "v2"
+            and item.get("status") == "v2_ambiguous_paid_attempt_no_result"
+            and len(item.get("intent_tags", [])) == 1
+            and item.get("result_tags") == []
+            for item in blockers
+        )
+        current_task_is_unambiguous = (
+            (
+                len(matching_v2) == 1
+                and matching_v2[0].get("task_id_sha256") == digest
+                and matching_v2[0].get("status") in {
+                    "v2_ambiguous_paid_attempt_no_result",
+                    "v2_pair_requires_payload_validation",
+                }
+            )
+            or (not matching_v2 and not matching_legacy)
+        )
+        allowed_pending_v2 = (
+            blockers_are_pending_v2
+            and not report.get("invalid_task_tags")
+            and current_task_is_unambiguous
+        )
+        if not allowed_pending_v2:
+            return {"status": "blocked_inventory", "task_id": task_id}
+    elif inventory_status != "payload_validation_required":
         return {"status": "blocked_inventory", "task_id": task_id}
     if len(matching_v2) > 1 or len(matching_legacy) > 1:
         return {"status": "duplicate_namespace_records", "task_id": task_id}

@@ -31,7 +31,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
                 )
                 connection.executemany(
                     "INSERT INTO semantic_expansion_tasks(task_id, region_id) VALUES (?, ?)",
-                    [("task-a", "225"), ("task-b", "225")],
+                    [("TASK-A", "225"), ("TASK-B", "225")],
                 )
                 connection.execute(
                     """CREATE TABLE semantic_expansion_queue_journal_cursors(
@@ -73,7 +73,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
         self.assertEqual(verify_anchor.call_count, 2)
         self.assertEqual(
             verify_anchor.call_args_list[0].args,
-            ("owner/repo", "task-a", 0, "0" * 64),
+            ("owner/repo", "TASK-A", 0, "0" * 64),
         )
 
     @patch("scripts.storage.queue_journal_schema.verify_queue_event_chain")
@@ -130,7 +130,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
         read_events.return_value = [{
             "sequence": 1, "event_hash": "a" * 64,
             "event_type": "task_outcome_recorded",
-            "payload": {"task_id": "task-a", "outcome": "collected",
+            "payload": {"task_id": "TASK-A", "outcome": "collected",
                         "update_task_status": False},
         }]
         with tempfile.TemporaryDirectory() as directory:
@@ -156,7 +156,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
             "sequence": 1, "event_hash": "a" * 64,
             "event_type": "task_outcome_recorded",
             "recorded_at": "t1",
-            "payload": {"batch_run_id": "batch-a", "task_id": "task-a",
+            "payload": {"batch_run_id": "batch-a", "task_id": "TASK-A",
                         "outcome": "collected", "task_run_id": None, "error": None,
                         "update_task_status": True},
         }]
@@ -175,16 +175,27 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
     def test_batch_task_outcome_cannot_regress_behind_queue_journal(
         self, read_events, verify_chain, verify_anchor, read_ledger
     ):
-        read_events.return_value = [{
-            "sequence": 1, "event_hash": "a" * 64,
-            "event_type": "task_outcome_recorded", "recorded_at": "t1",
-            "payload": {"batch_run_id": "batch-a", "task_id": "task-a",
-                        "outcome": "failed", "task_run_id": None, "error": None,
-                        "update_task_status": False},
-        }]
+        read_events.return_value = [
+            {
+                "sequence": 1, "event_hash": "a" * 64,
+                "event_type": "batch_created", "recorded_at": "t0",
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"task_status_in": ["pending", "queued", "failed", "collected"], "batch_id_absent_or_same_task_set": True},
+                "payload": {"batch_run_id": "batch-a", "task_ids": ["TASK-A"]},
+            },
+            {
+                "sequence": 2, "event_hash": "b" * 64,
+                "event_type": "task_outcome_recorded", "recorded_at": "t1",
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"previous_outcome": "pending", "previous_recorded_at": "t0"},
+                "payload": {"batch_run_id": "batch-a", "task_id": "TASK-A",
+                            "outcome": "failed", "task_run_id": None, "error": None,
+                            "update_task_status": False},
+            },
+        ]
         with tempfile.TemporaryDirectory() as directory:
             database = self.make_db(
-                Path(directory) / "registry.sqlite", cursor=(1, "a" * 64)
+                Path(directory) / "registry.sqlite", cursor=(2, "b" * 64)
             )
             with sqlite3.connect(database) as connection:
                 connection.execute(
@@ -194,7 +205,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
                 )
                 connection.execute(
                     "INSERT INTO semantic_expansion_batch_tasks VALUES "
-                    "('batch-a', 'task-a', NULL, 'pending', 't0')"
+                    "('batch-a', 'TASK-A', NULL, 'pending', 't0')"
                 )
             with self.assertRaisesRegex(RuntimeError, "batch-task association differs"):
                 verify_registry_durable_histories("owner/repo", database, runner=object())
@@ -207,15 +218,26 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
     def test_batch_finalization_status_cannot_regress_behind_queue_journal(
         self, read_events, verify_chain, verify_anchor, read_ledger
     ):
-        read_events.return_value = [{
-            "sequence": 1, "event_hash": "a" * 64,
-            "event_type": "batch_finalized",
-            "payload": {"batch_run_id": "batch-a", "status": "succeeded",
-                        "counts": {}, "total": 0, "outcome_fingerprint": "0" * 64},
-        }]
+        read_events.return_value = [
+            {
+                "sequence": 1, "event_hash": "a" * 64,
+                "event_type": "batch_created", "recorded_at": "t0",
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"task_status_in": ["pending", "queued", "failed", "collected"], "batch_id_absent_or_same_task_set": True},
+                "payload": {"batch_run_id": "batch-a", "task_ids": ["TASK-A", "TASK-B"]},
+            },
+            {
+                "sequence": 2, "event_hash": "b" * 64,
+                "event_type": "batch_finalized", "recorded_at": "t1",
+                "stream_id": "semantic-expansion-region-225",
+                "precondition": {"outcome_fingerprint": "0" * 64},
+                "payload": {"batch_run_id": "batch-a", "status": "succeeded",
+                            "counts": {}, "total": 2, "outcome_fingerprint": "0" * 64},
+            },
+        ]
         with tempfile.TemporaryDirectory() as directory:
             database = self.make_db(
-                Path(directory) / "registry.sqlite", cursor=(1, "a" * 64)
+                Path(directory) / "registry.sqlite", cursor=(2, "b" * 64)
             )
             with sqlite3.connect(database) as connection:
                 connection.execute(
@@ -224,6 +246,16 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
                 connection.execute(
                     "INSERT INTO pipeline_runs VALUES "
                     "('batch-a', 'semantic_expansion_batch', 'running')"
+                )
+                connection.execute(
+                    "CREATE TABLE semantic_expansion_batch_tasks("
+                    "batch_run_id TEXT, task_id TEXT, task_run_id TEXT, "
+                    "outcome TEXT, recorded_at TEXT)"
+                )
+                connection.executemany(
+                    "INSERT INTO semantic_expansion_batch_tasks VALUES "
+                    "('batch-a', ?, NULL, 'pending', 't0')",
+                    [("TASK-A",), ("TASK-B",)],
                 )
             with self.assertRaisesRegex(RuntimeError, "batch status differs from durable finalization"):
                 verify_registry_durable_histories("owner/repo", database, runner=object())
@@ -239,7 +271,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
         read_events.return_value = [{
             "sequence": 1, "event_hash": "a" * 64,
             "event_type": "batch_created", "stream_id": "semantic-expansion-region-225",
-            "payload": {"batch_run_id": "batch-a", "task_ids": ["task-a", "task-b"]},
+            "payload": {"batch_run_id": "batch-a", "task_ids": ["TASK-A", "TASK-B"]},
         }]
         with tempfile.TemporaryDirectory() as directory:
             database = self.make_db(
@@ -325,7 +357,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
         self.assertEqual(verify_anchor.call_count, 2)
         self.assertEqual(
             verify_anchor.call_args_list[0].args,
-            ("owner/repo", "task-a", 1, "b" * 64),
+            ("owner/repo", "TASK-A", 1, "b" * 64),
         )
         self.assertIn("runner", verify_anchor.call_args_list[0].kwargs)
 
@@ -351,7 +383,7 @@ class DurableHistoryRestoreGuardTests(unittest.TestCase):
             "payload": {
                 "region_id": "225",
                 "tasks": [{
-                    "task_id": "task-a", "keyword_id": "keyword-a",
+                    "task_id": "TASK-A", "keyword_id": "keyword-a",
                     "region_id": "225", "status": "queued", "lineage": lineage,
                 }],
             },

@@ -25,10 +25,18 @@ class FakeGh:
         self.tag_objects: dict[str, dict[str, str]] = {}
         self._release_counter = 0
 
-    def __call__(self, args, check, capture_output, text):
+    def __call__(self, args, check, capture_output, text=True):
         command = args[1]
         if command == "api":
             endpoint = args[-1]
+            if "Accept: application/octet-stream" in args:
+                asset_id = int(endpoint.rsplit("/", 1)[1])
+                for tag, assets in self.releases.items():
+                    ordered = sorted(assets.items())
+                    for index, (name, payload) in enumerate(ordered):
+                        if self.release_ids[tag] * 100000 + index + 1 == asset_id:
+                            return subprocess.CompletedProcess(args, 0, payload, b"")
+                raise subprocess.CalledProcessError(1, args, stderr=b"asset not found")
             if "/releases?" in endpoint:
                 releases = [
                     {
@@ -37,7 +45,19 @@ class FakeGh:
                         "created_at": self.release_created_at[tag],
                         "draft": self.release_drafts[tag],
                         "prerelease": False,
-                        "assets": [{"name": name, "state": "uploaded"} for name in self.releases[tag]],
+                        "assets": [
+                            {
+                                "id": self.release_ids[tag] * 100000 + index + 1,
+                                "name": name,
+                                "size": len(payload),
+                                "state": "uploaded",
+                                "digest": "sha256:" + hashlib.sha256(payload).hexdigest(),
+                                "updated_at": self.release_created_at[tag],
+                            }
+                            for index, (name, payload) in enumerate(
+                                sorted(self.releases[tag].items())
+                            )
+                        ],
                     }
                     for tag in self.releases
                 ]
@@ -55,9 +75,12 @@ class FakeGh:
                 payload = {"ref": f"refs/tags/{tag}", "object": self.tag_objects[tag]}
                 return subprocess.CompletedProcess(args, 0, json.dumps(payload), "")
             tags = [
-                {"ref": f"refs/tags/{tag}"}
+                {
+                    "ref": f"refs/tags/{tag}",
+                    "object": self.tag_objects[tag],
+                }
                 for tag in self.releases
-                if tag.startswith("wordstat-REGISTRY-")
+                if tag in self.tag_objects
             ]
             return subprocess.CompletedProcess(args, 0, json.dumps([tags]), "")
         if command == "release" and args[2] == "list":
@@ -291,7 +314,7 @@ class GithubReleaseStoreTests(unittest.TestCase):
                 )
                 return subprocess.CompletedProcess(args, 0, "", "")
             return self.gh(args, check, capture_output, text)
-        with self.assertRaisesRegex(RuntimeError, "inventory is incomplete"):
+        with self.assertRaisesRegex(RuntimeError, "selection is incomplete"):
             download_partition(
                 "Metallianoru/scripts", "run-A", self.root / "restore", omit_manifest
             )

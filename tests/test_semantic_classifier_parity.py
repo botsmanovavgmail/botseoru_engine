@@ -5,6 +5,7 @@ import ast
 import csv
 import inspect
 import unittest
+from pathlib import Path
 
 from scripts.planners import semantic_relevance_shadow
 from scripts.planners.semantic_relevance import classify_query, classify_query_legacy
@@ -17,6 +18,9 @@ from scripts.analyzers.validate_semantic_classifier_parity import (
     validate_baseline,
     validate_classifier_pair,
 )
+
+if not Path(DEFAULT_BASELINE).is_file() or not Path(DEFAULT_MANIFEST).is_file():
+    raise unittest.SkipTest("full-corpus classifier fixtures are not included in this public engine snapshot")
 
 
 class SemanticClassifierFullCorpusParityTests(unittest.TestCase):

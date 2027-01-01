@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 import requests
 
+from common.database import connect, initialize_database
+
 from scripts.collectors import wordstat_collector
 
 
@@ -29,13 +31,24 @@ class WordstatCollectorSafetyTests(unittest.TestCase):
     def test_ambiguous_timeout_is_not_retried(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "result.csv"
+            database = Path(directory) / "registry.sqlite"
+            initialize_database(database)
             session = _TimeoutSession()
             reserved = []
             markers = []
 
+            def reserve(**kwargs):
+                reserved.append(kwargs)
+                with connect(kwargs["db_path"]) as db:
+                    db.execute(
+                        "INSERT INTO api_request_log(request_id,service,requested_at) VALUES (?,?,?)",
+                        ("request-1", kwargs.get("service", "yandex_wordstat"), 1700000000.0),
+                    )
+                return "request-1"
+
             with (
                 patch.object(wordstat_collector, "get_yandex_credentials", return_value=("key", "folder")),
-                patch.object(wordstat_collector, "reserve_api_request", side_effect=lambda **kwargs: reserved.append(kwargs) or "request-1"),
+                patch.object(wordstat_collector, "reserve_api_request", side_effect=reserve),
                 patch.object(wordstat_collector, "finish_api_request") as finish,
                 patch.object(wordstat_collector.requests, "Session", return_value=session),
             ):
@@ -45,7 +58,7 @@ class WordstatCollectorSafetyTests(unittest.TestCase):
                         "225",
                         100,
                         output,
-                        Path(directory) / "registry.sqlite",
+                        database,
                         before_request=lambda: markers.append("intent"),
                         on_request_reserved=lambda request_id, requested_at: markers.append("ledger"),
                     )

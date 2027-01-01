@@ -9,6 +9,20 @@ from common.config import DEFAULT_DB_PATH
 from common.database import connect, initialize_database
 
 WORDSTAT_SERVICE = "yandex_wordstat"
+
+
+def _ensure_rate_limit_schema(db_path):
+    """Avoid concurrent full-schema initialization on every reservation."""
+    path = Path(db_path)
+    if not path.exists():
+        initialize_database(db_path)
+        return
+    with connect(db_path) as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='api_request_log'"
+        ).fetchone()
+    if exists is None:
+        initialize_database(db_path)
 DEFAULT_MAX_REQUESTS_PER_MINUTE = 8
 DEFAULT_MAX_REQUESTS_PER_HOUR = 80
 DEFAULT_MAX_REQUESTS_PER_DAY = 500
@@ -35,7 +49,7 @@ def reserve_api_request(
         raise ValueError("API request budgets must be positive")
     if min_interval_seconds < 0:
         raise ValueError("min_interval_seconds must be >= 0")
-    initialize_database(db_path)
+    _ensure_rate_limit_schema(db_path)
 
     while True:
         wait_seconds = 0.0
@@ -109,7 +123,7 @@ def finish_api_request(
 ):
     if outcome not in {"succeeded", "failed"}:
         raise ValueError("outcome must be succeeded or failed")
-    initialize_database(db_path)
+    _ensure_rate_limit_schema(db_path)
     with connect(db_path) as connection:
         connection.execute(
             "UPDATE api_request_log SET outcome = ?, http_status = ?, error_summary = ? "
@@ -142,7 +156,7 @@ def restore_api_request_events(events, db_path=DEFAULT_DB_PATH):
             raise ValueError("recovered requested_at must be finite")
         normalized.append((request_id, service, float(requested_at)))
 
-    initialize_database(db_path)
+    _ensure_rate_limit_schema(db_path)
     inserted = 0
     with connect(db_path) as connection:
         # Keep conflict-check and insert atomic across concurrent restorers.

@@ -439,22 +439,24 @@ def _task_region_id(db_path: str | Path, task_id: str) -> str:
 
 def update_batch_task_outcome(
     db_path: str | Path, batch_run_id: str, task_id: str, outcome: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> str | None:
     """Journal and apply a pending/failed outcome or successful child link."""
     return _record_task_outcome(
         db_path, batch_run_id, task_id, outcome,
-        update_task_status=False,
+        update_task_status=False, repo=repo,
     )
 
 
 def record_batch_task_success(
     db_path: str | Path, batch_run_id: str, task_id: str, outcome: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> str:
     """Journal success only after the deterministic child run is imported and succeeded."""
     if outcome not in {"restored", "collected"}:
         raise ValueError("success outcome must be restored or collected")
     result = _record_task_outcome(
-        db_path, batch_run_id, task_id, outcome, update_task_status=True,
+        db_path, batch_run_id, task_id, outcome, update_task_status=True, repo=repo,
     )
     assert result is not None
     return result
@@ -462,11 +464,12 @@ def record_batch_task_success(
 
 def record_batch_task_failure(
     db_path: str | Path, batch_run_id: str, task_id: str, error: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> None:
     """Journal and atomically apply failure to both queue and batch association."""
     _record_task_outcome(
         db_path, batch_run_id, task_id, "failed", error=error,
-        update_task_status=True,
+        update_task_status=True, repo=repo,
     )
 
 def link_task_run(
@@ -474,11 +477,12 @@ def link_task_run(
     batch_run_id: str,
     task_id: str,
     outcome: str,
+    *, repo: str = "Metallianoru/scripts",
 ) -> str:
     """Compatibility wrapper for callers recording a successfully imported task."""
     if outcome not in {"restored", "collected"}:
         raise ValueError("link_task_run requires a restored or collected outcome")
-    task_run_id = update_batch_task_outcome(db_path, batch_run_id, task_id, outcome)
+    task_run_id = update_batch_task_outcome(db_path, batch_run_id, task_id, outcome, repo=repo)
     assert task_run_id is not None
     return task_run_id
 
@@ -593,8 +597,6 @@ def finalize_batch_run(
         ).fetchone()
         if parent is None or parent["stage"] != "semantic_expansion_batch":
             raise ValueError("batch run does not exist")
-        if parent["status"] != "running":
-            raise ValueError("cannot finalize an already finalized batch")
         rows = [
             dict(row) for row in db.execute(
                 "SELECT task_id, task_run_id, outcome, recorded_at "
@@ -626,8 +628,21 @@ def finalize_batch_run(
     regions = {row["region_id"] for row in region_rows}
     if len(regions) != 1:
         raise ValueError("batch must contain tasks from exactly one region")
-    from scripts.storage.queue_journal_service import append_and_replay_queue_event
     stream_id = f"semantic-expansion-region-{next(iter(regions))}"
+    if parent["status"] != "running":
+        from scripts.storage.batch_terminal_verifier import inspect_batch_terminal_state
+        events = _read_queue_events(repo, stream_id)
+        verified = inspect_batch_terminal_state(
+            db_path, batch_run_id, [row["task_id"] for row in rows], events,
+            expected_outcomes={row["task_id"]: row["outcome"] for row in rows},
+        )
+        if verified.get("status") == "already_finalized_verified":
+            return {"run_id": batch_run_id, "status": status, "counts": counts, "total": total}
+        raise ValueError(
+            "cannot repeat batch finalization without verified terminal journal state: "
+            f"{verified.get('reason', verified.get('status'))}"
+        )
+    from scripts.storage.queue_journal_service import append_and_replay_queue_event
     append_and_replay_queue_event(
         db_path=db_path, repo=repo, stream_id=stream_id, event_id=event_id,
         event_type="batch_finalized", payload=payload,
@@ -644,7 +659,7 @@ def batch_task_rows(db_path: str | Path, batch_run_id: str) -> list[dict]:
         return [
             dict(row) for row in db.execute(
                 """
-                SELECT bt.batch_run_id, bt.task_id, bt.task_run_id, bt.outcome,
+                SELECT bt.batch_run_id, bt.task_id, bt.task_run_id, bt.outcome, bt.recorded_at,
                        pr.status AS task_run_status
                 FROM semantic_expansion_batch_tasks bt
                 LEFT JOIN pipeline_runs pr ON pr.run_id=bt.task_run_id
@@ -657,7 +672,8 @@ def batch_task_rows(db_path: str | Path, batch_run_id: str) -> list[dict]:
 
 
 def reconcile_pending_batch_links(
-    db_path: str | Path, batch_run_id: str | None = None
+    db_path: str | Path, batch_run_id: str | None = None, *,
+    repo: str = "Metallianoru/scripts",
 ) -> list[dict]:
     """Repair pending associations only through journaled success transitions.
 
@@ -696,7 +712,7 @@ def reconcile_pending_batch_links(
     touched_batches: set[str] = set()
     for current_batch_id, task_id in eligible:
         task_run_id = record_batch_task_success(
-            db_path, current_batch_id, task_id, "restored"
+            db_path, current_batch_id, task_id, "restored", repo=repo
         )
         repaired.append({
             "batch_run_id": current_batch_id,
@@ -731,5 +747,5 @@ def reconcile_pending_batch_links(
             row["run_id"] for row in db.execute(sql, params).fetchall()
         ]
     for ready_batch_id in sorted(set(ready_to_finalize) | touched_batches):
-        finalize_batch_run(db_path, ready_batch_id)
+        finalize_batch_run(db_path, ready_batch_id, repo=repo)
     return repaired

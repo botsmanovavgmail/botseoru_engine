@@ -805,6 +805,7 @@ def build_partitioned_import_callbacks(
     verify_root = Path(remote_verify_dir)
     exported_by_run: dict[str, dict[str, Any]] = {}
     source_digest_by_run: dict[str, str] = {}
+    adopted_by_run: dict[str, Path] = {}
     if not isinstance(repo, str) or "/" not in repo:
         raise ValueError("repo must be an owner/name repository identifier")
 

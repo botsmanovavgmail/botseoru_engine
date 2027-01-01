@@ -252,7 +252,7 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return {
+        manifest = {
             "schema_version": 2,
             "run_id": run_id,
             "file": target.name,
@@ -260,6 +260,8 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
             "sha256": digest,
             "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
     def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
@@ -267,8 +269,12 @@ def test_concrete_callbacks_complete_pipeline_with_fake_release(tmp_path, monkey
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
@@ -318,32 +324,39 @@ def test_concrete_callbacks_retry_after_remote_upload_was_published(tmp_path, mo
     remote_root = tmp_path / "fake-remote"
     upload_calls = {"count": 0}
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        upload_calls["count"] += 1
-        if upload_calls["count"] == 1:
-            raise RuntimeError("simulated crash after remote asset publication")
-        return {
-            "schema_version": 1,
+        manifest = {
+            "schema_version": 2,
             "run_id": run_id,
             "file": target.name,
             "size_bytes": target.stat().st_size,
             "sha256": digest,
+            "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        upload_calls["count"] += 1
+        if upload_calls["count"] == 1:
+            raise RuntimeError("simulated crash after remote asset publication")
+        return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
@@ -458,26 +471,36 @@ def test_concrete_callbacks_retry_after_catalog_registration_before_finalize(tmp
     db = tmp_path / "registry.sqlite"
     remote_root = tmp_path / "fake-remote"
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return {
-            "schema_version": 1, "run_id": run_id, "file": target.name,
-            "size_bytes": target.stat().st_size, "sha256": digest,
+        manifest = {
+            "schema_version": 2,
+            "run_id": run_id,
+            "file": target.name,
+            "size_bytes": target.stat().st_size,
+            "sha256": digest,
+            "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
@@ -515,26 +538,36 @@ def test_concrete_callbacks_accept_valid_zero_observation_result(tmp_path, monke
     db = tmp_path / "registry.sqlite"
     remote_root = tmp_path / "fake-remote"
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
         shutil.copy2(partition_file, target)
         import hashlib
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        return {
-            "schema_version": 1, "run_id": run_id, "file": target.name,
-            "size_bytes": target.stat().st_size, "sha256": digest,
+        manifest = {
+            "schema_version": 2,
+            "run_id": run_id,
+            "file": target.name,
+            "size_bytes": target.stat().st_size,
+            "sha256": digest,
+            "source_sha256": source_sha256,
         }
+        (target_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_file = next((remote_root / run_id).glob("*.sqlite"))
         restored = destination / source_file.name
         shutil.copy2(source_file, restored)
+        if return_manifest:
+            manifest = json.loads((remote_root / run_id / "manifest.json").read_text(encoding="utf-8"))
+            return restored, manifest
         return restored
 
+    monkeypatch.setattr(backend, "partition_release_exists", lambda repo, run_id, runner=None: (remote_root / run_id).exists())
     monkeypatch.setattr(backend, "upload_release_partition", fake_upload)
     monkeypatch.setattr(backend, "download_release_partition", fake_download)
     callbacks = build_partitioned_import_callbacks(
@@ -716,7 +749,7 @@ def test_snapshot_rollback_adopts_published_partition_without_rewriting_bytes(tm
     def fake_exists(repo, run_id, runner=None):
         return (remote_root / run_id).is_dir()
 
-    def fake_upload(repo, run_id, partition_file, runner=None):
+    def fake_upload(repo, run_id, partition_file, runner=None, source_sha256=None):
         target_dir = remote_root / run_id
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / partition_file.name
@@ -738,7 +771,7 @@ def test_snapshot_rollback_adopts_published_partition_without_rewriting_bytes(tm
             raise RuntimeError("simulated runner crash after complete remote partition publication")
         return manifest
 
-    def fake_download(repo, run_id, destination_dir, runner=None):
+    def fake_download(repo, run_id, destination_dir, runner=None, return_manifest=False):
         destination = Path(destination_dir)
         destination.mkdir(parents=True, exist_ok=True)
         source_dir = remote_root / run_id
@@ -762,7 +795,7 @@ def test_snapshot_rollback_adopts_published_partition_without_rewriting_bytes(tm
         db, "region-1", "Metallianoru/scripts",
         tmp_path / "partitions-first", tmp_path / "remote-verify",
     )
-    with pytest.raises(RuntimeError, match="after remote partition publication"):
+    with pytest.raises(RuntimeError, match="after complete remote partition publication"):
         publish_partitioned_import(source, "WORDSTAT-ADOPT-001", **callbacks)
     original_partition = next((remote_root / "WORDSTAT-ADOPT-001").glob("*.sqlite"))
     original_bytes = original_partition.read_bytes()
@@ -841,14 +874,15 @@ def test_snapshot_rollback_rejects_release_bound_to_different_csv_before_registr
         )
     assert not db.exists()
 
-def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tmp_path):
+def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tmp_path, monkeypatch):
     import hashlib
 
     source = _csv(
         tmp_path / "source.csv",
-        "стол;стол металлический;1250\\n",
+        "стол;стол металлический;1250\n",
     )
     db = tmp_path / "registry.sqlite"
+    monkeypatch.setattr(backend, "partition_release_exists", lambda *args, **kwargs: False)
     callbacks = build_partitioned_import_callbacks(
         db, "region-1", "Metallianoru/scripts",
         tmp_path / "partitions", tmp_path / "remote-verify",
@@ -881,14 +915,15 @@ def test_catalog_callbacks_reject_foreign_source_manifest_before_registration(tm
     assert catalog_count == 0
 
 
-def test_catalog_callbacks_reject_foreign_partition_identity(tmp_path):
+def test_catalog_callbacks_reject_foreign_partition_identity(tmp_path, monkeypatch):
     import hashlib
 
     source = _csv(
         tmp_path / "source.csv",
-        "стол;стол металлический;1250\\n",
+        "стол;стол металлический;1250\n",
     )
     db = tmp_path / "registry.sqlite"
+    monkeypatch.setattr(backend, "partition_release_exists", lambda *args, **kwargs: False)
     callbacks = build_partitioned_import_callbacks(
         db, "region-1", "Metallianoru/scripts",
         tmp_path / "partitions", tmp_path / "remote-verify",
